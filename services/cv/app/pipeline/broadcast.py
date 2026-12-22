@@ -337,6 +337,8 @@ class BroadcastRenderer:
         self.shots = results["shots"]
         self.cameras = cameras
         self.minimap = PitchCanvas(int(self.out_w * 0.25))
+        # Kit legend only when kits were actually grouped; otherwise the default palette would look like two teams.
+        self.kits_resolved = ((results.get("metrics") or {}).get("team_activity") or {}).get("status") == "resolved"
         self.calibrated_any = any(c.H and any(h is not None for h in c.H) for c in cameras.values())
 
     def shot_at(self, t: float) -> dict:
@@ -465,7 +467,11 @@ class BroadcastRenderer:
         cv2.putText(out, clock, (x + 140, y + 24), FONT, 0.6, WHITE, 1, cv2.LINE_AA)
         # legend
         lx = x + 220
-        for team, label in (("team_a", "KIT A"), ("team_b", "KIT B")):
+        if not self.kits_resolved:
+            cv2.rectangle(out, (lx, y), (lx + 168, y + 34), (52, 48, 44), -1)
+            cv2.circle(out, (lx + 14, y + 16), 6, NEUTRAL, -1, cv2.LINE_AA)
+            cv2.putText(out, "KITS UNRESOLVED", (lx + 26, y + 22), FONT, 0.46, WHITE, 1, cv2.LINE_AA)
+        for team, label in ((("team_a", "KIT A"), ("team_b", "KIT B")) if self.kits_resolved else ()):
             c = self.palette[team]
             cv2.rectangle(out, (lx, y), (lx + 86, y + 34), (52, 48, 44), -1)
             cv2.rectangle(out, (lx, y + 30), (lx + 86, y + 34), c, -1)

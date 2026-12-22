@@ -138,3 +138,50 @@ def test_main_stops_cleanly_and_reports_resume(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(fdc, "fetch", fail)
     assert fdc.main(["--out", str(tmp_path), "--only", "wc22_valencia"]) == 1
     assert "run the same command again later to resume" in capsys.readouterr().err
+
+
+def _tiny_clip(tmp_path):
+    src = tmp_path / "src.webm"
+    make_clip(src, 25.0, 30)
+    data = src.read_bytes()
+    clip = fdc.Clip("tiny", "t", "CC BY 4.0", "a", "https://commons.wikimedia.org/x",
+                    [fdc.Source("a/ab/src.webm", hashlib.sha1(data).hexdigest(), len(data))], "copy")
+    return clip, src
+
+
+def test_build_stamp_marks_only_complete_unchanged_current_builds(tmp_path, monkeypatch):
+    clip, src = _tiny_clip(tmp_path)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    assert not fdc.is_built(clip, out_dir)
+    out = fdc.prepare(clip, [src], out_dir)
+    assert fdc.is_built(clip, out_dir) and not list(out_dir.glob("*.part.webm"))
+    out.write_bytes(out.read_bytes() + b"x")  # edited or truncated output
+    assert not fdc.is_built(clip, out_dir)
+    fdc.prepare(clip, [src], out_dir)
+    monkeypatch.setattr(fdc, "RECIPE_VERSION", fdc.RECIPE_VERSION + 1)  # recipe changed
+    assert not fdc.is_built(clip, out_dir)
+
+
+def test_failed_build_leaves_no_stamp_or_partial_file(tmp_path):
+    clip, src = _tiny_clip(tmp_path)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    fdc.prepare(clip, [src], out_dir)
+    broken = fdc.Clip(**{**clip.__dict__, "prepare": "cut", "cut": (50.0, 60.0)})
+    with pytest.raises(RuntimeError):
+        fdc.prepare(broken, [src], out_dir)
+    assert not fdc.is_built(broken, out_dir) and not list(out_dir.glob("*.part.webm"))
+
+
+def test_main_reuses_built_videos_unless_rebuild(tmp_path, monkeypatch, capsys):
+    clip, src = _tiny_clip(tmp_path)
+    monkeypatch.setattr(fdc, "CLIPS", [clip])
+    monkeypatch.setattr(fdc, "fetch", lambda s, d, retries=5: src)
+    builds = []
+    real_prepare = fdc.prepare
+    monkeypatch.setattr(fdc, "prepare", lambda c, raw, out: builds.append(c.key) or real_prepare(c, raw, out))
+    args = ["--out", str(tmp_path / "out")]
+    assert fdc.main(args) == 0 and fdc.main(args) == 0
+    assert builds == ["tiny"] and "already built, kept" in capsys.readouterr().out
+    assert fdc.main(args + ["--rebuild"]) == 0 and builds == ["tiny", "tiny"]
