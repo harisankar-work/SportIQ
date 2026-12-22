@@ -21,6 +21,7 @@ export default function AnalysePage() {
   const [error, setError] = useState<string | null>(null);
   const [sampleFps, setSampleFps] = useState(5);
   const [teams, setTeams] = useState(true);
+  const [numbers, setNumbers] = useState(true);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
@@ -55,7 +56,7 @@ export default function AnalysePage() {
     if (!video) return;
     setStarting(true);
     try {
-      const a = await api.startAnalysis(video.video_id, { sample_fps: sampleFps, enable_team_clustering: teams });
+      const a = await api.startAnalysis(video.video_id, { sample_fps: sampleFps, enable_team_clustering: teams, enable_jersey_numbers: numbers });
       router.push(`/analysis/${a.analysis_id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start the analysis.");
@@ -154,6 +155,10 @@ export default function AnalysePage() {
             <label className="flex items-center gap-3 self-end text-sm">
               <input type="checkbox" checked={teams} onChange={(e) => setTeams(e.target.checked)} className="h-4 w-4 accent-lime" />
               Estimate kit-colour groups (abstains when unclear)
+            </label>
+            <label className="flex items-center gap-3 text-sm sm:col-span-2">
+              <input type="checkbox" checked={numbers} onChange={(e) => setNumbers(e.target.checked)} className="h-4 w-4 accent-lime" />
+              Read shirt numbers (experimental; needs players large on screen)
             </label>
           </fieldset>
           <div className="mt-5 flex flex-wrap gap-3">

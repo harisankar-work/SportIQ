@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, type Results } from "@/lib/api";
 
-type Entry = { trackId: string; shotId: string; bbox: [number, number, number, number]; conf: number; team: string | null };
+type Entry = { trackId: string; shotId: string; bbox: [number, number, number, number]; conf: number; team: string | null; number: number | null };
 
 const UNRESOLVED = "#e8eef9";
 const HIGHLIGHT = "#c4f141";
@@ -47,7 +47,7 @@ export function AnnotatedPlayer({
       for (const o of t.observations) {
         const k = Math.round(o.timestamp_seconds * fps);
         const list = byFrame.get(k) ?? [];
-        list.push({ trackId: t.track_id, shotId: t.shot_id, bbox: o.bbox_xyxy, conf: o.confidence, team: teamResolved ? t.team_cluster : null });
+        list.push({ trackId: t.track_id, shotId: t.shot_id, bbox: o.bbox_xyxy, conf: o.confidence, team: teamResolved ? t.team_cluster : null, number: t.jersey_number?.value ?? null });
         byFrame.set(k, list);
         pts.push({ ts: o.timestamp_seconds, x: o.footpoint_image_xy[0], y: o.footpoint_image_xy[1] });
       }
@@ -115,7 +115,7 @@ export function AnnotatedPlayer({
           ctx.strokeStyle = colour;
           ctx.lineWidth = hl ? 3 : 2;
           ctx.strokeRect(ox + x1 * s, oy + y1 * s, (x2 - x1) * s, (y2 - y1) * s);
-          const label = `T${e.trackId.split("_").pop()}`;
+          const label = `T${e.trackId.split("_").pop()}${e.number != null ? ` #${e.number}` : ""}`;
           ctx.font = "600 11px ui-monospace, monospace";
           const w = ctx.measureText(label).width + 6;
           ctx.fillStyle = colour;

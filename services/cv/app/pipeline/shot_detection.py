@@ -45,6 +45,7 @@ def histogram_distance(a: np.ndarray, b: np.ndarray) -> float:
 class ShotConfig:
     cut_threshold: float = 0.45  # absolute Bhattacharyya distance
     adaptive_factor: float = 3.0  # distance must also exceed factor * recent median
+    strong_cut_threshold: float = 0.75  # a jump this large is a cut even inside a flickering shot
     min_shot_seconds: float = 1.0
     wide_green_ratio: float = 0.40
     medium_green_ratio: float = 0.15
@@ -99,7 +100,7 @@ class ShotSegmenter:
             d = histogram_distance(self._prev_hist, hist)
             self.distances.append((timestamp, d))
             baseline = float(np.median(self._recent)) if self._recent else 0.0
-            is_cut = d >= self.config.cut_threshold and d >= self.config.adaptive_factor * baseline
+            is_cut = d >= self.config.cut_threshold and (d >= self.config.adaptive_factor * baseline or d >= self.config.strong_cut_threshold)
             long_enough = (timestamp - self.current.start_seconds) >= self.config.min_shot_seconds
             if is_cut and long_enough:
                 self.current.end_seconds = timestamp

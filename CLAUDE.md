@@ -3,9 +3,11 @@
 Full spec: `docs/PRODUCT_SPEC.md`. Read the relevant section before changing behaviour.
 
 ## Hard rules
-- **Never download, scrape, cache or extract YouTube audiovisual content.** No yt-dlp, youtube-dl, pytube, hidden endpoints, cookies, signature deciphering, or capture of the embedded player. YouTube URLs are preview-only (official embed + optional YouTube Data API v3 metadata, server-side key).
+- **Never download, scrape, cache or extract YouTube audiovisual content.** No yt-dlp, youtube-dl, pytube, hidden endpoints, cookies, signature deciphering, or capture of the embedded player. YouTube URLs are for watching and manual tagging only: official IFrame player, playback time read for user tags (`apps/web/lib/tags.ts`, `components/tagging/`), optional YouTube Data API v3 metadata with a server-side key. Tags stay in browser storage.
 - **Never fabricate analytics.** Unsupported or insufficient metrics are `null` with a status, never `0`. No accuracy claims without a reproducible evaluation artefact.
-- Track IDs are **shot-local**. Never present them as player identities. No face recognition or re-identification.
+- Track IDs are **shot-local**. Never present them as player identities. No face recognition or biometric re-identification.
+- Shirt-number reading (`pipeline/jersey_numbers.py`) is allowed as an experimental feature: numbers only, reported only on multi-frame agreement, linked across shots only by kit group + number. Never map numbers to names without a spec change, and keep `too_small`/`unreadable` as `null`, never a guess.
+- Broadcast view (`pipeline/broadcast.py`) only draws what is in the results: no extrapolated players, mini-map only on shots with a validated calibration, zones are "nearest visible player" clipped to the camera's view. Generated calibrations are for the synthetic demo only (`calibration_source: "demo_generator"`), never for uploads.
 - No possession, passes, distance, speed, ratings or xG from highlights unless the spec is updated with a validated method.
 - Check licences before adding models, weights, datasets or copied code; record them in `docs/MODEL_CARD.md` / `docs/DATA_SOURCES.md`. Avoid AGPL detectors (e.g. Ultralytics) unless the project decides to accept AGPL.
 - Do not commit secrets, footage, or model weights (see `.gitignore`).

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import queue
+import threading
 from pathlib import Path
 
 import cv2
@@ -16,8 +18,11 @@ class AnnotatedVideoWriter:
 
     CANDIDATES = (("VP80", ".webm"), ("mp4v", ".mp4"))
 
-    def __init__(self, out_stem: Path, fps: float, size: tuple[int, int]):
+    def __init__(self, out_stem: Path, fps: float, size: tuple[int, int], threaded: bool = False):
         self.writer = None
+        self._queue: queue.Queue | None = None
+        self._thread: threading.Thread | None = None
+        self._error: BaseException | None = None
         self.path: Path | None = None
         self.codec: str | None = None
         for fourcc, ext in self.CANDIDATES:
@@ -29,17 +34,42 @@ class AnnotatedVideoWriter:
             w.release()
             path.unlink(missing_ok=True)
         self.size = size
+        if threaded and self.writer is not None:
+            # Encoding (VP8 is slow) overlaps with drawing the next frames.
+            self._queue = queue.Queue(maxsize=16)
+            self._thread = threading.Thread(target=self._drain, name="sportiq-video-writer", daemon=True)
+            self._thread.start()
+
+    def _drain(self) -> None:
+        while True:
+            frame = self._queue.get()
+            if frame is None:
+                return
+            try:
+                self.writer.write(frame)
+            except BaseException as exc:  # surfaced on close()
+                self._error = exc
 
     def write(self, frame: np.ndarray) -> None:
         if self.writer is None:
             return
         if (frame.shape[1], frame.shape[0]) != self.size:
             frame = cv2.resize(frame, self.size)
-        self.writer.write(frame)
+        if self._queue is not None:
+            self._queue.put(frame)
+        else:
+            self.writer.write(frame)
 
     def close(self) -> None:
+        if self._thread is not None:
+            self._queue.put(None)
+            self._thread.join()
+            self._thread = None
         if self.writer is not None:
             self.writer.release()
+            self.writer = None
+        if self._error is not None:
+            raise RuntimeError("video encoding failed") from self._error
 
 
 def draw_annotations(

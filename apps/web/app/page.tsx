@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { DemoButton } from "@/components/DemoButton";
-import { YouTubePreview } from "@/components/YouTubePreview";
+import { YouTubeTagStart } from "@/components/YouTubeTagStart";
 
 const STEPS = [
   { n: "01", t: "Detect camera cuts", d: "Colour-histogram signals split the clip into shots. Tracking restarts at every cut." },
@@ -15,6 +15,7 @@ const MEASURED = [
   "Screen-space activity maps",
   "Observed movement trails",
   "Kit-colour groups, if clearly separable",
+  "Shirt numbers, when large enough to read (experimental)",
   "Shot timeline with excluded segments",
 ];
 const NOT_MEASURED = ["Possession %", "Pass counts", "Distance or speed", "Player identity", "Ratings or xG"];
@@ -31,12 +32,19 @@ export default function Home() {
           <p className="max-w-xl text-lg text-muted">
             Turn football footage into player movement maps, visual breakdowns and match insights, with an honest report of what the footage can and can&apos;t support.
           </p>
-          <YouTubePreview />
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <Link href="/analyse" className="rounded-xl bg-lime px-5 py-2.5 text-sm font-semibold text-ink hover:bg-lime-dim">
               Upload a video
             </Link>
             <DemoButton />
+          </div>
+          <p className="text-xs text-muted">Automatic analysis runs on video files you own or are authorised to process.</p>
+          <div className="rounded-2xl border border-line bg-panel/70 p-5">
+            <h2 className="font-semibold">Watching a match on YouTube?</h2>
+            <p className="mb-3 mt-1 text-sm text-muted">
+              Tag goals, shots, cards and key moments with keyboard shortcuts while it plays, then get a timeline, counts and an export.
+            </p>
+            <YouTubeTagStart />
           </div>
         </div>
         <div aria-hidden className="relative hidden lg:block">

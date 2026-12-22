@@ -36,13 +36,23 @@ class PitchPoints(BaseModel):
     holdout_pitch_points: list[list[float]] | None = None
 
 
+class TimedPitchPoints(PitchPoints):
+    """Calibration points marked on the frame shown at time ``t`` (seconds)."""
+
+    t: float = Field(ge=0.0, le=24 * 3600)
+
+
 class AnalysisConfig(BaseModel):
     sample_fps: float = Field(5.0, ge=0.5, le=15.0)
     detector_confidence: float = Field(0.35, ge=0.05, le=0.95)
     detector: Literal["pitch_blob", "hog", "onnx"] | None = None
     enable_team_clustering: bool = True
+    enable_jersey_numbers: bool = True
     enable_pitch_calibration: bool = False
     pitch_calibrations: dict[str, PitchPoints] | None = None
+    pitch_calibrations_by_time: list[TimedPitchPoints] | None = Field(None, max_length=50)
+    calibration_source: Literal["user", "demo_generator"] = "user"
+    enable_broadcast_render: bool = True
 
 
 class AnalysisCreate(BaseModel):

@@ -11,6 +11,7 @@ const STAGES = [
   { key: "inspecting", label: "Inspecting video" },
   { key: "analysing_frames", label: "Detecting camera cuts and players, tracking movement" },
   { key: "building_report", label: "Grouping kit colours and building the visual report" },
+  { key: "rendering", label: "Rendering the broadcast view" },
 ];
 
 export function Processing({ status, onCancel, onRetry }: { status: AnalysisStatus; onCancel: () => Promise<void>; onRetry: () => Promise<void> }) {

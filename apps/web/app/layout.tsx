@@ -29,6 +29,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </Link>
             <div className="flex items-center gap-1 text-sm">
               <Link href="/" className="rounded-md px-3 py-2 text-muted hover:text-text">Home</Link>
+              <Link href="/tag" className="rounded-md px-3 py-2 text-muted hover:text-text">Tag a match</Link>
               <Link href="/analyse" className="rounded-md bg-lime px-3 py-2 font-medium text-ink hover:bg-lime-dim">Analyse a video</Link>
             </div>
           </nav>
@@ -36,7 +37,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <main id="main" className="flex-1">{children}</main>
         <footer className="no-print border-t border-line/70 text-xs text-muted">
           <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 sm:flex-row sm:justify-between">
-            <p>Only analyse footage you have the right to process. YouTube links are preview-only and are never downloaded.</p>
+            <p>Only analyse footage you have the right to process. YouTube links are for watching and manual tagging only; they are never downloaded or analysed.</p>
             <p>
               No face recognition. Track IDs are shot-local, not player identities. ·{" "}
               <a className="underline hover:text-text" href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube Terms</a> ·{" "}

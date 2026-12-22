@@ -33,6 +33,7 @@ export interface VideoOut {
   filename: string;
   metadata: MediaMetadata;
   stream_url: string;
+  suggested_config?: Record<string, unknown>;
 }
 
 export interface AnalysisStatus {
@@ -45,6 +46,7 @@ export interface AnalysisStatus {
   error: string | null;
   created_at: string;
   completed_at: string | null;
+  config?: Record<string, unknown>;
 }
 
 export interface Observation {
@@ -65,7 +67,35 @@ export interface Track {
   mean_detection_confidence: number;
   quality_flags: string[];
   stable: boolean;
+  jersey_number?: JerseyNumber;
   observations: Observation[];
+}
+
+export interface JerseyNumber {
+  value: number | null;
+  confidence: number | null;
+  status: "read" | "too_small" | "unreadable" | "ambiguous" | "not_attempted" | "disabled";
+  reads: number;
+  attempts: number;
+  candidates: { value: number; count: number }[];
+}
+
+export interface NumberGroup {
+  kit_group: string;
+  number: number;
+  track_ids: string[];
+  shot_ids: string[];
+  observed_seconds: number;
+  first_seen_seconds: number;
+  conflict: boolean;
+}
+
+export interface JerseyNumbersValue {
+  groups: NumberGroup[];
+  unlinked_track_ids: string[];
+  tracks_with_number: number;
+  stable_tracks: number;
+  too_small_tracks: number;
 }
 
 export interface Shot {
@@ -78,7 +108,18 @@ export interface Shot {
   flags: string[];
   stable_tracks: number;
   thumbnail: string | null;
-  pitch_calibration: { status: string; reprojection_error: number | null };
+  pitch_calibration: {
+    status: string;
+    reprojection_error: number | null;
+    holdout_error?: number | null;
+    calibrated_at_seconds?: number;
+    source?: "user" | "demo_generator";
+    projected_frames?: number;
+    points?: number;
+    fit_check?: "checked" | "unverified_minimum_points";
+    camera_motion?: { status: string; frames: number; lost_frames: number; median_inliers: number | null };
+    reason?: string;
+  };
 }
 
 export interface MetricValue<T = unknown> {
@@ -118,6 +159,22 @@ export interface Results {
     heatmap_urls: { label: string; key: string; url: string }[];
     observations_csv_url: string;
     results_json_url: string;
+    broadcast_video_url?: string | null;
+    tactical_snapshot_url?: string | null;
+  };
+  broadcast?: {
+    status: "rendered" | "disabled" | "failed" | "writer_unavailable";
+    renderer?: string;
+    codec?: string | null;
+    fps?: number;
+    size?: [number, number];
+    mini_map?: "calibrated_shots_only" | "no_calibrated_shots";
+    snapshot?: {
+      timestamp_seconds: number;
+      shot_id: string;
+      team_shape_visible: Record<string, { visible_players: number; width_m: number | null; depth_m: number | null }>;
+    } | null;
+    reason?: string;
   };
 }
 

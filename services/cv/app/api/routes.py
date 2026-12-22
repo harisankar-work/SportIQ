@@ -168,7 +168,7 @@ def delete_video(video_id: str, request: Request):
 @router.post("/demo", status_code=201)
 def create_demo_video(request: Request):
     """Register the synthetic, rights-cleared demo clip as an uploaded video."""
-    from ..demo.synthetic import ensure_demo_clip
+    from ..demo.synthetic import demo_analysis_config, ensure_demo_clip
 
     repo, settings = _ctx(request)
     clip = ensure_demo_clip(settings.data_dir / "demo")
@@ -177,7 +177,11 @@ def create_demo_video(request: Request):
     shutil.copyfile(clip, dest)
     info = inspect_media(dest)
     v = repo.create_video(video_id, "sportiq_synthetic_demo.webm", "webm", info.to_dict())
-    return _video_out(v)
+    out = _video_out(v)
+    # The generator knows the demo's exact pitch geometry, so the demo can show the
+    # calibrated mini-map without anyone clicking landmarks. Uploads never get this.
+    out["suggested_config"] = demo_analysis_config()
+    return out
 
 
 # ---------------- Analyses ----------------

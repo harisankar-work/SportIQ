@@ -1166,3 +1166,40 @@ Copy the following prompt into Claude Code after opening the target repository:
 - Whether pitch calibration belongs in MVP or the first follow-up release.
 
 Do not block the first vertical slice on these questions. Choose reversible defaults, document them, and revisit with evidence.
+
+
+---
+
+## Amendment 1 (22 Dec 2026): experimental shirt-number reading
+
+Decided by the project owner. Supersedes the "shirt-number OCR" exclusion in the non-goals above; identity recognition stays out of scope.
+
+- SportIQ may read shirt numbers on tracked players with an OpenCV-only digit reader (`services/cv/app/pipeline/jersey_numbers.py`).
+- A track gets a number only when several frames agree; otherwise `value` is `null` with a status (`too_small`, `unreadable`, `ambiguous`).
+- Tracks with the same resolved kit group and number may be linked across camera cuts. Track IDs themselves stay shot-local.
+- Numbers are never mapped to names, and no face or biometric features are used. Mapping numbers to a user-supplied team sheet would need a further amendment.
+- The feature is labelled experimental in the UI and results until it has been evaluated on licensed, labelled real footage (docs/EVALUATION.md).
+
+## Amendment 2 (22 Dec 2026): YouTube links become a manual tagging tool
+
+Decided by the project owner. YouTube links previously only opened a preview, which offered little value.
+
+- A YouTube link now opens `/tag/<videoId>`: the official embedded player plus keyboard shortcuts that record the user's own observations (event type, side, optional shirt number, note) at the current playback time.
+- The page shows a timeline, a running score from tagged goals, per-side counts, and CSV/JSON export and import. Counts are labelled as the user's tags, not measured statistics.
+- Tags are stored only in the user's browser. There is no server storage or account in this version.
+- The original constraints stand: no download, capture or automatic analysis of YouTube content. Automatic analysis still requires an uploaded file the user is authorised to process.
+
+---
+
+## Amendment 3 (22 Dec 2026): broadcast view, camera tracking and calibration UI
+
+**Why.** The dashboard showed numbers; users asked for a visual, broadcast-style read of their own footage.
+
+**Change.**
+- New artefacts per analysis: `broadcast.webm` (OpenCV-rendered overlay video with title card, shot lower-thirds, kit-colour rings, agreed shirt numbers, trails, team-shape hulls and a mini-map) and `tactical_snapshot.png`. Config flag `enable_broadcast_render` (default true). Rendering failures never fail the analysis (`broadcast.status = "failed"`).
+- Camera-motion compensation within a shot (KLT + RANSAC similarity). A calibration on one frame (`pitch_calibrations_by_time: [{t, image_points, pitch_points}]`) is carried to every frame of its shot; frames beyond a lost motion step are not projected (`pitch_xy_m = null`).
+- Calibration UI on the analysis page: click four or more landmarks on a wide shot; the calibration starts a new analysis. Wide shots only (`rejected_not_wide` otherwise). Four-point calibrations are flagged `fit_check: "unverified_minimum_points"`.
+- The synthetic demo passes the generator's exact landmarks (`calibration_source: "demo_generator"`) and the UI says so. Uploads never receive generated calibrations.
+
+**Still excluded.** Distance, speed, possession, passes and pitch control remain out of scope. Mini-map zones are "nearest visible player", clipped to the camera's field of view, and team width/depth are reported only for visible players with that caveat.
+

@@ -15,7 +15,8 @@ export function DemoButton({ className = "" }: { className?: string }) {
     setError(null);
     try {
       const video = await api.createDemo();
-      const a = await api.startAnalysis(video.video_id, { sample_fps: 5, enable_team_clustering: true });
+      // The demo clip ships its own known pitch geometry, so the mini-map works out of the box.
+      const a = await api.startAnalysis(video.video_id, { sample_fps: 5, enable_team_clustering: true, ...(video.suggested_config ?? {}) });
       router.push(`/analysis/${a.analysis_id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start the demo.");

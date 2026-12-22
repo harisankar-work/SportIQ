@@ -5,6 +5,8 @@ Runs the *product* pipeline (same worker code path as the API) and reports:
   * tracking MOTA, IDF1, ID switches, mostly-tracked / mostly-lost
   * shot-boundary precision / recall / F1 within a +/- 0.5 s tolerance
   * team-colour accuracy on assigned tracks + abstention rate
+  * shirt numbers: precision of reported numbers, recall on players large enough
+    to read, false reads on small players, and correctness of cross-shot links
   * runtime
 
 IMPORTANT: the synthetic clip is drawn with OpenCV. These numbers check that the
@@ -35,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "cv"))
 
 from app.config import PIPELINE_VERSION, load_settings  # noqa: E402
-from app.demo.synthetic import ensure_demo_clip  # noqa: E402
+from app.demo.synthetic import demo_analysis_config, ensure_demo_clip  # noqa: E402
 from app.pipeline.media import inspect_media  # noqa: E402
 from app.storage.repository import Repository, new_id  # noqa: E402
 from app.worker import process_one  # noqa: E402
@@ -72,7 +74,9 @@ def main() -> dict:
     dest = repo.video_path(vid, "webm")
     shutil.copyfile(clip, dest)
     repo.create_video(vid, clip.name, "webm", inspect_media(dest).to_dict())
-    aid = repo.create_analysis(vid, {"sample_fps": 5, "detector_confidence": 0.35, "enable_team_clustering": True})["id"]
+    # The demo generator supplies its exact pitch landmarks, as the demo button does; uploads never get these.
+    cfg = {"sample_fps": 5, "detector_confidence": 0.35, "enable_team_clustering": True, **demo_analysis_config()}
+    aid = repo.create_analysis(vid, cfg)["id"]
     t0 = time.perf_counter()
     process_one(repo, settings)
     runtime = time.perf_counter() - t0
@@ -162,10 +166,63 @@ def main() -> dict:
         else:
             abstained += 1
 
+    # Shirt numbers: each stable track is matched to the GT identity it overlaps most.
+    gt_number, gt_team, gt_height = {}, {}, defaultdict(float)
+    for f in truth["frames"]:
+        for b in f["boxes"]:
+            gt_number[b["gt_id"]] = b.get("number")
+            gt_team[b["gt_id"]] = b["team"]
+            gt_height[b["gt_id"]] = max(gt_height[b["gt_id"]], b["bbox_xyxy"][3] - b["bbox_xyxy"][1])
+    best_gid: dict[str, str] = {}
+    for (g_, t_), n in pair_counts.items():
+        if t_ not in best_gid or n > pair_counts[(best_gid[t_], t_)]:
+            best_gid[t_] = g_
+    READABLE_PX = 80  # GT player height above which digits are >= ~10 px tall
+    num_reported = num_correct = readable = readable_correct = small_reads = 0
+    for t in res["tracks"]:
+        if not t["stable"] or t["track_id"] not in best_gid:
+            continue
+        gid = best_gid[t["track_id"]]
+        big = gt_height[gid] >= READABLE_PX and gt_number.get(gid) is not None
+        value = t["jersey_number"]["value"]
+        readable += big
+        if value is not None:
+            num_reported += 1
+            num_correct += value == gt_number.get(gid)
+            readable_correct += big and value == gt_number.get(gid)
+            small_reads += not big
+    # Pitch projection: calibration on one frame per shot + optical-flow camera tracking.
+    pitch_err = []
+    projected = total_obs = 0
+    for t in res["tracks"]:
+        for o in t["observations"]:
+            total_obs += 1
+            g = gt_by_t.get(round(o["timestamp_seconds"], 2), [])
+            if not g:
+                continue
+            ious = iou_matrix([o["bbox_xyxy"]], [b["bbox_xyxy"] for b in g])[0]
+            j = int(np.argmax(ious))
+            if ious[j] < IOU:
+                continue
+            if o["pitch_xy_m"] is None:
+                continue
+            projected += 1
+            pitch_err.append(float(np.linalg.norm(np.subtract(o["pitch_xy_m"], g[j]["pitch_xy_m"]))))
+    calibrated_shots = [s for s in res["shots"] if s["pitch_calibration"]["status"] == "calibrated"]
+
+    jm = res["metrics"]["jersey_numbers"]
+    groups = (jm["value"] or {}).get("groups", [])
+    multi = [g for g in groups if len(g["shot_ids"]) > 1]
+    multi_ok = sum(
+        all(t in best_gid and gt_number.get(best_gid[t]) == g["number"] for t in g["track_ids"])
+        and len({gt_team.get(best_gid.get(t)) for t in g["track_ids"]}) == 1
+        for g in multi
+    )
+
     dp, dr, df = prf(tp, fp, fn)
     cp, cr, cf = prf(ctp, len(pred_cuts) - ctp, len(true_cuts) - ctp)
     report = {
-        "dataset": "SportIQ synthetic clip (OpenCV-rendered, 24 s, 1280x720, 25 fps, 2 cuts, 19 people per wide shot)",
+        "dataset": f"SportIQ synthetic clip v{truth['generator_version']} (OpenCV-rendered, {truth['duration_seconds']:.0f} s, 1280x720, 25 fps, {len(truth['cuts_seconds'])} cuts, two 11-player teams + referee on a panning wide camera, 8 numbered players per closer shot)",
         "warning": "Synthetic data only. Not evidence of real-world broadcast accuracy.",
         "pipeline_version": PIPELINE_VERSION,
         "detector": f"{res['analysis']['model_name']} {res['analysis']['model_version']}",
@@ -177,9 +234,32 @@ def main() -> dict:
                             "predicted": pred_cuts, "truth": true_cuts},
         "team_colour": {"status": team_map["status"], "tracks_assigned": assigned, "accuracy_on_assigned": round(correct / assigned, 4) if assigned else None,
                         "abstained_tracks": abstained, "abstention_rate": round(abstained / (assigned + abstained), 4) if assigned + abstained else None},
+        "jersey_numbers": {
+            "reader": jm.get("reader"),
+            "note": "Demo digits use an OpenCV Hershey font, the same family the reader is trained on, so this flatters the reader.",
+            "tracks_with_number": num_reported,
+            "precision": round(num_correct / num_reported, 4) if num_reported else None,
+            "readable_tracks": readable,
+            "recall_on_readable": round(readable_correct / readable, 4) if readable else None,
+            "false_reads_on_small_players": small_reads,
+            "cross_shot_groups": len(multi),
+            "cross_shot_groups_correct": multi_ok,
+        },
+        "pitch_projection": {
+            "method": "one landmark calibration per wide shot (generator geometry) + KLT/RANSAC camera-motion tracking; footpoint = bbox bottom centre",
+            "note": "Calibration landmarks come from the generator, so this measures camera tracking and footpoint error, not a person's clicking accuracy.",
+            "calibrated_shots": len(calibrated_shots),
+            "lost_camera_frames": sum(s["pitch_calibration"]["camera_motion"]["lost_frames"] for s in calibrated_shots),
+            "matched_observations_projected": projected,
+            "median_error_m": round(float(np.median(pitch_err)), 3) if pitch_err else None,
+            "p90_error_m": round(float(np.percentile(pitch_err, 90)), 3) if pitch_err else None,
+            "max_error_m": round(float(np.max(pitch_err)), 3) if pitch_err else None,
+        },
+        "broadcast_render": {k: res.get("broadcast", {}).get(k) for k in ("status", "renderer", "codec", "fps", "size", "mini_map")},
         "coverage": res["coverage"],
         "runtime": {"seconds": round(runtime, 2), "source_seconds": truth["duration_seconds"],
                     "seconds_per_source_minute": round(runtime / truth["duration_seconds"] * 60, 2),
+                    "includes": "analysis + broadcast-view rendering (VP8 encoding dominates the render)",
                     "machine": f"{platform.processor() or platform.machine()} · {platform.system()} {platform.release()} · Python {platform.python_version()}"},
     }
     out = ROOT / "docs" / "evaluation_synthetic.json"

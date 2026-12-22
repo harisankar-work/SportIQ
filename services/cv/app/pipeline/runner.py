@@ -14,9 +14,12 @@ from ..config import PIPELINE_VERSION, SCHEMA_VERSION, Settings
 from ..storage.repository import Repository
 from . import metrics as M
 from .annotation import AnnotatedVideoWriter, draw_annotations, render_heatmap, save_thumbnail
+from . import jersey_numbers as JN
 from .detection import build_detector, filter_detections
 from .media import inspect_media
 from .pitch_calibration import CalibrationError, calibrate, image_to_pitch, on_pitch
+from . import broadcast as BC
+from .camera_motion import CameraMotionEstimator, ShotMotionSummary
 from .sampling import sample_frames
 from .shot_detection import ShotSegmenter, green_ratio
 from .team_clustering import cluster_teams, torso_feature
@@ -53,6 +56,11 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     conf_threshold = float(cfg.get("detector_confidence", settings.detector_confidence))
     enable_team = bool(cfg.get("enable_team_clustering", True))
     enable_pitch = bool(cfg.get("enable_pitch_calibration", False))
+    enable_numbers = bool(cfg.get("enable_jersey_numbers", True))
+    enable_broadcast = bool(cfg.get("enable_broadcast_render", True))
+    is_demo_video = str(video["original_filename"]).startswith("sportiq_synthetic_demo")
+    # The "demo_generator" label is only honoured for the registered demo clip.
+    calibration_source = "demo_generator" if is_demo_video and cfg.get("calibration_source") == "demo_generator" else "user"
     detector_kind = cfg.get("detector", settings.detector)
     out_dir = repo.analysis_dir(analysis_id)
 
@@ -75,6 +83,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         )
     )
     features: dict[str, list[np.ndarray]] = defaultdict(list)
+    number_reads: dict[str, list[JN.NumberRead]] = defaultdict(list)
+    digit_classifier = JN.get_classifier() if enable_numbers else None
     trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=15))
     writer: AnnotatedVideoWriter | None = None
     shot_frames: dict[str, np.ndarray] = {}
@@ -83,6 +93,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     sampled = 0
     scale = 1.0
     frame_size = (info.width, info.height)
+    motion = CameraMotionEstimator() if enable_pitch else None
+    cam_samples: dict[str, list[tuple[float, np.ndarray, str, int]]] = defaultdict(list)
 
     repo.update_progress(analysis_id, "analysing_frames", "Detecting camera cuts and players; tracking within each shot.", 3)
     for f in sample_frames(path, sample_fps, settings.analysis_width, info.fps):
@@ -93,6 +105,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         if segmenter.update(f.timestamp_seconds, f.image):
             tracker.reset(segmenter.current.shot_id)
             trails.clear()
+            if motion is not None:
+                motion.reset()
         shot = segmenter.current
         if shot.shot_id not in shot_frames or shot.frame_count == 3:
             shot_frames[shot.shot_id] = f.image.copy()
@@ -104,6 +118,9 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         min_area = 0.00012 * f.image.shape[0] * f.image.shape[1]
         dets = filter_detections(detector.predict(f.image), conf_threshold, min_area)
         raw_detection_count += len(dets)
+        if motion is not None:
+            step = motion.update(f.image, [d.bbox_xyxy for d in dets])
+            cam_samples[shot.shot_id].append((f.timestamp_seconds, step.H_ref_from_cur, step.status, step.inliers))
         updated = tracker.update(dets, f.timestamp_seconds, f.index)
 
         boxes = []
@@ -115,10 +132,12 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
                 feat = torso_feature(f.image, ob.bbox_xyxy)
                 if feat is not None:
                     features[t.track_id].append(feat)
+            if digit_classifier is not None and len(number_reads[t.track_id]) < JN.MAX_READS_PER_TRACK:
+                number_reads[t.track_id].append(JN.read_number(f.image, ob.bbox_xyxy, digit_classifier))
 
         if writer is None:
             h, w = f.image.shape[:2]
-            writer = AnnotatedVideoWriter(out_dir / "annotated_preview", sample_fps, (w, h))
+            writer = AnnotatedVideoWriter(out_dir / "annotated_preview", sample_fps, (w, h), threaded=True)
         writer.write(draw_annotations(f.image, boxes, {}, {}, dict(trails), f.timestamp_seconds, shot.shot_id))
 
         if f.index % 10 == 0 and duration > 0:
@@ -143,24 +162,47 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         stable_by_shot[t.shot_id] += 1
 
     calibrations_cfg = cfg.get("pitch_calibrations") or {}
+    timed_calibrations = sorted(cfg.get("pitch_calibrations_by_time") or [], key=lambda c: c.get("t", 0.0))
+    inv_scale = 1.0 / scale if scale else 1.0
+    cameras: dict[str, BC.ShotCamera] = {}
     shot_rows, summaries, shot_meta = [], [], {}
     for s in shots:
         shot_type, quality, flags = segmenter.classify(s)
         calib = {"status": "not_attempted", "reprojection_error": None, "holdout_error": None}
-        H = None
-        if enable_pitch and s.shot_id in calibrations_cfg:
+        samples = cam_samples.get(s.shot_id, [])
+        pts = calibrations_cfg.get(s.shot_id)
+        t_cal = samples[0][0] if samples else s.start_seconds
+        if pts is None:
+            pts = next((c for c in timed_calibrations if s.start_seconds - 1e-6 <= c.get("t", -1) < s.end_seconds), None)
+            if pts is not None:
+                t_cal = float(pts["t"])
+        H_by_ts: dict[float, np.ndarray] = {}
+        motion_summary = ShotMotionSummary(frames=len(samples), lost=sum(1 for x in samples if x[2] == "lost"),
+                                           inliers=[x[3] for x in samples if x[2] == "tracked"])
+        if enable_pitch and pts is not None:
             if shot_type != "wide":
                 calib = {"status": "rejected_not_wide", "reprojection_error": None, "holdout_error": None}
             else:
-                pts = calibrations_cfg[s.shot_id]
                 try:
                     c = calibrate(pts["image_points"], pts["pitch_points"], pts.get("holdout_image_points"), pts.get("holdout_pitch_points"))
-                    calib = {"status": c.status, "reprojection_error": c.reprojection_error_m, "holdout_error": c.holdout_error_m}
-                    H = c.homography if c.status == "calibrated" else None
+                    calib = {"status": c.status, "reprojection_error": c.reprojection_error_m, "holdout_error": c.holdout_error_m,
+                             "calibrated_at_seconds": round(t_cal, 3), "source": calibration_source,
+                             "points": len(pts["image_points"]),
+                             # Four points always fit exactly, so the error says nothing; five or more (or a holdout) can be checked.
+                             "fit_check": "checked" if len(pts["image_points"]) > 4 or pts.get("holdout_image_points") else "unverified_minimum_points"}
+                    if c.status == "calibrated" and samples:
+                        H_by_ts = _propagate_calibration(c.homography, samples, t_cal, inv_scale, 1.0 / sample_fps)
+                        calib["camera_motion"] = motion_summary.to_dict()
+                        calib["projected_frames"] = len(H_by_ts)
+                        if not H_by_ts:
+                            calib["status"] = "calibration_frame_not_sampled"
                 except (CalibrationError, KeyError, TypeError, ValueError) as exc:
                     calib = {"status": "failed", "reprojection_error": None, "holdout_error": None, "reason": str(exc)}
         elif enable_pitch:
             calib["status"] = "not_provided"
+        if samples:
+            cameras[s.shot_id] = BC.ShotCamera([x[0] for x in samples], [H_by_ts.get(x[0]) for x in samples])
+        H = H_by_ts or None
         shot_meta[s.shot_id] = (shot_type, quality, H)
         thumb_name = f"thumb_{s.shot_id}.jpg"
         if s.shot_id in shot_frames:
@@ -209,15 +251,15 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             team_label, team_conf = team.assignments[t.track_id]
         obs_rows = []
         foot_src = np.array([[o.footpoint[0] * inv, o.footpoint[1] * inv] for o in obs]) if obs else np.zeros((0, 2))
-        pitch_xy = None
-        if H is not None and len(foot_src):
-            pitch_xy = image_to_pitch(H, foot_src)
         for i, o in enumerate(obs):
             bb = [round(v * inv, 1) for v in o.bbox_xyxy]
             fp = [round(foot_src[i][0], 1), round(foot_src[i][1], 1)]
             pxy = None
-            if pitch_xy is not None and on_pitch(pitch_xy[i:i + 1])[0]:
-                pxy = [round(float(pitch_xy[i][0]), 2), round(float(pitch_xy[i][1]), 2)]
+            Hs = H.get(o.timestamp_seconds) if H else None
+            if Hs is not None:
+                p = image_to_pitch(Hs, foot_src[i:i + 1])
+                if on_pitch(p)[0]:
+                    pxy = [round(float(p[0][0]), 2), round(float(p[0][1]), 2)]
             obs_rows.append({
                 "timestamp_seconds": o.timestamp_seconds,
                 "bbox_xyxy": bb,
@@ -246,6 +288,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "mean_detection_confidence": round(mean_conf, 4),
             "quality_flags": flags,
             "stable": len(obs) >= M.MIN_TRACK_OBSERVATIONS,
+            "jersey_number": JN.aggregate_reads(number_reads.get(t.track_id, [])) if enable_numbers else {
+                "value": None, "confidence": None, "status": "disabled", "reads": 0, "attempts": 0, "candidates": []},
             "observations": obs_rows,
         })
 
@@ -280,6 +324,29 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             }
             for name in ("team_a", "team_b", "unresolved")
         }
+
+    if enable_numbers:
+        number_groups, unlinked_numbers = JN.link_numbers(track_rows)
+        stable_rows = [r for r in track_rows if r["stable"]]
+        with_number = sum(1 for r in stable_rows if r["jersey_number"]["status"] == "read")
+        too_small = sum(1 for r in stable_rows if r["jersey_number"]["status"] == "too_small")
+        jersey_metric = {
+            "value": {
+                "groups": number_groups,
+                "unlinked_track_ids": unlinked_numbers,
+                "tracks_with_number": with_number,
+                "stable_tracks": len(stable_rows),
+                "too_small_tracks": too_small,
+            } if with_number else None,
+            "quality": "limited" if with_number else "unavailable",
+            "status": "experimental" if with_number else ("too_small" if too_small and too_small >= 0.5 * max(1, len(stable_rows)) else "no_numbers_read"),
+            "reader": f"{JN.READER_NAME} {JN.READER_VERSION}",
+            "definition": "Shirt numbers read only where several frames of a track agree. Tracks with the same kit group and number are linked across shots. A number is not a name or an identity. Experimental: not evaluated on real footage.",
+        }
+    else:
+        too_small = 0
+        jersey_metric = {"value": None, "quality": "unavailable", "status": "disabled", "reader": None,
+                         "definition": "Shirt-number reading was switched off for this analysis."}
 
     metric_block = {
         "tracked_appearances": {
@@ -321,6 +388,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "heatmaps": team_heatmaps or None,
             "definition": "Tracked appearances split by kit-colour group. Groups are colour clusters, not named teams.",
         },
+        "jersey_numbers": jersey_metric,
         "possession_percentage": M.unsupported(),
         "pass_count": M.unsupported(),
         "distance_covered_m": M.unsupported("requires_validated_calibration_and_motion_compensation"),
@@ -338,6 +406,13 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         limitations.append(f"Kit-colour grouping unresolved: {team.reason}")
     if info.variable_frame_rate:
         limitations.append("Variable frame rate detected; timestamps come from presentation timestamps.")
+    if enable_numbers:
+        limitations.append(
+            "Shirt numbers come from an experimental OpenCV digit reader that has not been evaluated on real footage; "
+            "numbers are shown only when several frames agree, and are never mapped to names."
+        )
+        if too_small:
+            limitations.append(f"{too_small} stable track(s) were too small on screen for their shirt number to be read.")
     if detector_kind == "pitch_blob":
         limitations.append("The default detector is a classical colour-segmentation method; players merging in crowds may be counted as one box.")
 
@@ -364,6 +439,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "model_name": detector.name,
             "model_version": detector.version,
             "tracker": "sportiq-bytetrack-style 0.1.0 (shot-local, cv2.KalmanFilter + Hungarian)",
+            "jersey_number_reader": f"{JN.READER_NAME} {JN.READER_VERSION}" if enable_numbers else None,
             "analysis_width": settings.analysis_width,
             "sampled_frames": sampled,
             "raw_detections": raw_detection_count,
@@ -386,16 +462,67 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         },
     }
     _write_csv(out_dir / "observations.csv", track_rows)
+
+    results["artifacts"]["broadcast_video_url"] = None
+    results["artifacts"]["tactical_snapshot_url"] = None
+    results["broadcast"] = {"status": "disabled"}
+    if enable_broadcast:
+        repo.update_progress(analysis_id, "rendering", "Rendering the broadcast view.", 94)
+        try:
+            out = BC.render_broadcast(
+                path, out_dir, results, team.cluster_colors_bgr if team and team.status == "resolved" else None,
+                cameras, frame_size, info.fps, is_demo=is_demo_video, check_cancel=check_cancel,
+            )
+            if out["path"] is not None:
+                results["artifacts"]["broadcast_video_url"] = f"/api/v1/artifacts/{analysis_id}/{out['path'].name}"
+            if out["snapshot"]:
+                results["artifacts"]["tactical_snapshot_url"] = f"/api/v1/artifacts/{analysis_id}/tactical_snapshot.png"
+            results["broadcast"] = {
+                "status": "rendered" if out["path"] is not None else "writer_unavailable",
+                "renderer": out["renderer"], "codec": out["codec"], "fps": out["fps"], "size": out["size"],
+                "snapshot": out["snapshot"], "mini_map": "calibrated_shots_only" if any(
+                    any(h is not None for h in c.H) for c in cameras.values()) else "no_calibrated_shots",
+            }
+        except AnalysisCancelled:
+            raise
+        except Exception as exc:  # rendering is optional; never fail the analysis for it
+            results["broadcast"] = {"status": "failed", "reason": type(exc).__name__}
+    results["analysis"]["processing_seconds"] = round(time.perf_counter() - t0, 2)
     return results
+
+
+def _propagate_calibration(H_cal, samples, t_cal, inv_scale, interval):
+    """Pitch <- source-pixel homography for every sampled frame of a shot.
+
+    H_cal maps the source frame at t_cal to the pitch. Camera motion maps every
+    sampled frame back to the shot's reference frame (analysis pixels). Frames
+    on the far side of a lost motion estimate are left unprojected.
+    """
+    times = np.array([x[0] for x in samples])
+    c = int(np.argmin(np.abs(times - t_cal)))
+    if abs(times[c] - t_cal) > interval + 1e-6:
+        return {}
+    S = np.diag([inv_scale, inv_scale, 1.0])
+    S_inv = np.diag([1.0 / inv_scale, 1.0 / inv_scale, 1.0])
+    Hr_c_inv = np.linalg.inv(samples[c][1])
+    out = {}
+    for j, (ts, Hr, *_rest) in enumerate(samples):
+        lo, hi = (c + 1, j) if j > c else (j + 1, c)
+        if any(samples[k][2] == "lost" for k in range(lo, hi + 1)) and j != c:
+            continue
+        Hj = H_cal @ S @ Hr_c_inv @ Hr @ S_inv
+        out[ts] = Hj / Hj[2, 2]
+    return out
 
 
 def _write_csv(path: Path, track_rows: list[dict]) -> None:
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["track_id", "shot_id", "team_cluster", "timestamp_seconds", "x1", "y1", "x2", "y2",
+        w.writerow(["track_id", "shot_id", "team_cluster", "jersey_number", "timestamp_seconds", "x1", "y1", "x2", "y2",
                     "foot_x", "foot_y", "pitch_x_m", "pitch_y_m", "confidence"])
         for t in track_rows:
+            number = (t.get("jersey_number") or {}).get("value")
             for o in t["observations"]:
                 px, py = (o["pitch_xy_m"] or [None, None])
-                w.writerow([t["track_id"], t["shot_id"], t["team_cluster"], o["timestamp_seconds"], *o["bbox_xyxy"],
+                w.writerow([t["track_id"], t["shot_id"], t["team_cluster"], number, o["timestamp_seconds"], *o["bbox_xyxy"],
                             *o["footpoint_image_xy"], px, py, o["confidence"]])

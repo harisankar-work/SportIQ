@@ -2,7 +2,7 @@
 
 **See the game behind the highlights.** SportIQ turns football footage into player detections, shot-local movement tracks, activity maps and a shot timeline. It also gives an honest report of how much of the footage could actually be measured.
 
-- **YouTube links are preview-only.** SportIQ shows them in the official embedded player and never downloads, scrapes or captures them ([why](docs/PRIVACY_AND_RIGHTS.md)).
+- **YouTube links are for manual tagging only.** SportIQ plays them in YouTube's official embedded player and lets you tag goals, shots, cards and key moments as you watch. It never downloads, scrapes, captures or automatically analyses them ([why](docs/PRIVACY_AND_RIGHTS.md)).
 - **Computer-vision analysis runs on video files you upload**, provided you have the right to process them.
 - **Open source, CPU-only:** every CV step runs on OpenCV, with no GPU and no proprietary model weights required.
 
@@ -16,8 +16,15 @@
 | Player detection | Default: classical pitch-segmentation blob detector. Alternatives: OpenCV HOG people detector, or any YOLO-format ONNX model via `cv2.dnn` | morphology, `connectedComponentsWithStats`, `HOGDescriptor`, `dnn`, `NMSBoxes` |
 | Tracking | ByteTrack-style two-stage association, reset at every cut; IDs are shot-local | `KalmanFilter` (+ SciPy Hungarian) |
 | Kit-colour groups | Torso Lab colour, k-means with separation check; abstains when unclear | `cvtColor` (Lab/HSV), `kmeans` |
-| Pitch calibration (feature flag) | Manual points → homography, reprojection/hold-out error gate | `findHomography`, `perspectiveTransform` |
+| Shirt numbers (experimental) | Kit-contrast mask, digit components, HOG + k-nearest-neighbours, multi-frame vote; abstains when too small | `threshold` (Otsu), `connectedComponentsWithStats`, `HOGDescriptor`, `ml.KNearest` |
+| Pitch calibration | Click ≥ 4 landmarks on a wide shot in the UI → homography with an error gate; four-point fits flagged as unverified | `findHomography`, `perspectiveTransform` |
+| Camera-motion compensation | Pitch corners (players masked) tracked with Lucas-Kanade flow, RANSAC similarity per frame, chained within a shot, so one calibration covers a panning shot | `goodFeaturesToTrack`, `calcOpticalFlowPyrLK`, `estimateAffinePartial2D` |
+| Broadcast view | Second pass over the upload: glowing kit-colour rings (true 1 m circles on calibrated shots), shirt-number tags, camera-compensated trails, team-shape hulls, live mini-map with camera field of view and nearest-visible-player zones, title card, shot lower-thirds; plus a tactical-snapshot image | `warpPerspective`-style projection, `fillPoly`, `convexHull`, `GaussianBlur`, `addWeighted`, `VideoWriter` (VP8) |
 | Activity maps & annotation | Time-normalised footpoint heatmaps, annotated preview, shot thumbnails | `GaussianBlur`, `applyColorMap`, drawing, `VideoWriter` |
+
+### Manual match tagging (YouTube)
+
+`/tag` takes a YouTube link and opens `/tag/<videoId>`: the video plays in YouTube's IFrame Player API (privacy-enhanced host), and keyboard shortcuts tag the current playback time. G goal, S shot, V save, H big chance, C corner, F foul, O offside, Y/R cards, U substitution, M key moment; A/B/N choose the side; digits add a shirt number; Space, ← and → control playback; Ctrl/⌘+Z undoes. Tags can be edited, nudged ±1 s and clicked on a timeline to seek. The page shows a running score and per-side counts and exports CSV or JSON. Tags are saved in the browser's local storage only; the server never receives them. Logic and validation live in `apps/web/lib/tags.ts`.
 
 **Deliberately not measured:** possession, passes, distance, speed, player identity, ratings and xG. Highlights cannot support them. See [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) §7.
 
@@ -27,7 +34,8 @@
 apps/web/            Next.js 16 (App Router, TypeScript, Tailwind 4) UI
 services/cv/         FastAPI + OpenCV pipeline, SQLite job store, background worker
   app/pipeline/      media, sampling, shot_detection, detection, tracking,
-                     team_clustering, pitch_calibration, metrics, annotation, runner
+                     team_clustering, jersey_numbers, pitch_calibration, camera_motion,
+                     broadcast, metrics, annotation, runner
   app/demo/          synthetic, rights-free demo clip generator (with ground truth)
   tests/             pytest unit + integration tests
 scripts/             evaluate_synthetic.py, run_demo.py
@@ -79,7 +87,7 @@ Docker: `docker compose up --build` (API, worker, web). The compose file was wri
 # CV service: unit + integration (upload → job → worker → results, cancel, delete, retry, traversal)
 cd services/cv && .venv/Scripts/python -m pytest -q        # Windows path; use .venv/bin/python on macOS/Linux
 
-# Web: YouTube URL parser tests, type-check, lint, production build
+# Web: YouTube URL parser and tagging tests, type-check, lint, production build
 cd apps/web && npm test && npm run typecheck && npm run lint && npm run build
 
 # End-to-end demo from the command line, and the synthetic evaluation report
@@ -106,4 +114,4 @@ Current results are in [docs/EVALUATION.md](docs/EVALUATION.md). They come from 
 
 ## Status
 
-MVP vertical slice per [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md): phases 1–4 are implemented, and phase 5 is partly done (no manual calibration UI yet). Still to do before calling the MVP complete: evaluation on held-out **real** labelled footage, a licence-reviewed learned detector, and the Phase 6 release QA. See [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
+MVP vertical slice per [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md): phases 1–5 are implemented, including the calibration UI and the broadcast view (spec Amendment 3). Still to do before calling the MVP complete: evaluation on held-out **real** labelled footage, a licence-reviewed learned detector, and the Phase 6 release QA. See [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/MODEL_CARD.md](docs/MODEL_CARD.md).

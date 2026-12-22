@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
-import { api, apiUrl, fmtSeconds, type Results, type Shot, type Track } from "@/lib/api";
+import { api, apiUrl, fmtSeconds, type JerseyNumbersValue, type MetricValue, type Results, type Shot, type Track } from "@/lib/api";
 import { Card, InfoTip, QualityBadge, SectionTitle } from "../ui";
 import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
+import { BroadcastView } from "./BroadcastView";
+import { PitchCalibrator } from "./PitchCalibrator";
 
 const SHOT_TYPE_LABEL: Record<string, string> = {
   wide: "Wide pitch view",
@@ -27,6 +29,7 @@ export function Dashboard({ results }: { results: Results }) {
   const [seek, setSeek] = useState<{ t: number; n: number } | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   const [showAllTracks, setShowAllTracks] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
   const [heatKey, setHeatKey] = useState(results.artifacts.heatmap_urls[0]?.key ?? null);
   const m = results.metrics;
   const team = m.team_activity;
@@ -71,6 +74,17 @@ export function Dashboard({ results }: { results: Results }) {
           <button type="button" onClick={deleteAll} className="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-danger hover:text-danger">Delete</button>
         </div>
       </header>
+
+      <BroadcastView
+        results={results}
+        onCalibrate={() => {
+          setCalibrating(true);
+          setTimeout(() => document.getElementById("calibrate")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+        }}
+      />
+      <div id="calibrate" className="scroll-mt-4">
+        <PitchCalibrator results={results} open={calibrating} onClose={() => setCalibrating(false)} />
+      </div>
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -160,6 +174,8 @@ export function Dashboard({ results }: { results: Results }) {
           </Card>
         </div>
       </div>
+
+      <ShirtNumbers metric={m.jersey_numbers} tracks={results.tracks} palette={teamResolved ? palette : null} onSelect={goTo} />
 
       <Card>
         <SectionTitle aside={<span className="text-xs text-muted">{stableTracks.length} stable tracks</span>}>Player appearances (shot-local tracks)</SectionTitle>
@@ -306,6 +322,78 @@ function TeamActivity({ value, palette }: { value: Record<string, { tracked_appe
   );
 }
 
+const KIT_LABEL: Record<string, string> = { team_a: "Kit group A", team_b: "Kit group B" };
+
+function ShirtNumbers({ metric, tracks, palette, onSelect }: {
+  metric: MetricValue | undefined;
+  tracks: Track[];
+  palette: Record<string, string> | null;
+  onSelect: (t: number, trackId: string | null) => void;
+}) {
+  if (!metric) return null;
+  const v = metric.value as JerseyNumbersValue | null;
+  const byId = new Map(tracks.map((t) => [t.track_id, t]));
+  const empty =
+    metric.status === "disabled"
+      ? "Shirt-number reading was switched off for this analysis."
+      : metric.status === "too_small"
+        ? "No numbers read: players were too small on screen. Numbers need a closer camera angle (digits at least about 10 pixels tall)."
+        : "No numbers read: no track had several frames that agreed on a number.";
+  return (
+    <Card>
+      <SectionTitle
+        aside={
+          <span className="flex items-center gap-2">
+            <span className="rounded-full border border-limited/50 px-2 py-0.5 text-xs text-limited">Experimental</span>
+            <InfoTip text="Digits are read with an OpenCV classifier on each frame. A track gets a number only when at least three frames agree. Tracks with the same kit group and number are linked across camera cuts. Not evaluated on real broadcast footage." />
+          </span>
+        }
+      >
+        Shirt numbers
+      </SectionTitle>
+      {!v ? (
+        <p className="text-sm text-muted">{empty}</p>
+      ) : (
+        <>
+          <p className="mb-3 text-sm text-muted">
+            Read for {v.tracks_with_number} of {v.stable_tracks} stable tracks
+            {v.too_small_tracks ? `; ${v.too_small_tracks} were too small on screen to read` : ""}.
+          </p>
+          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {v.groups.map((g) => {
+              const first = byId.get(g.track_ids[0]);
+              return (
+                <li key={`${g.kit_group}-${g.number}`}>
+                  <button
+                    type="button"
+                    onClick={() => first && onSelect(first.observations[0].timestamp_seconds, first.track_id)}
+                    className="flex w-full items-center gap-3 rounded-lg border border-line p-3 text-left hover:border-lime"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg font-mono text-lg font-semibold text-ink" style={{ background: teamColor(g.kit_group, palette) }}>
+                      {g.number}
+                    </span>
+                    <span className="text-xs">
+                      <span className="block font-medium text-text">#{g.number} · {KIT_LABEL[g.kit_group] ?? g.kit_group}</span>
+                      <span className="block text-muted">
+                        {g.shot_ids.length > 1 ? `Linked across ${g.shot_ids.length} shots` : "1 shot"} · {g.track_ids.length} track{g.track_ids.length > 1 ? "s" : ""} · {g.observed_seconds.toFixed(1)}s
+                      </span>
+                      {g.conflict && <span className="block text-danger">Conflict: two tracks with this number overlap in time</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {v.unlinked_track_ids.length > 0 && (
+            <p className="mt-3 text-xs text-muted">{v.unlinked_track_ids.length} numbered track(s) have no kit group, so they are not linked across shots.</p>
+          )}
+        </>
+      )}
+      <p className="mt-3 text-xs text-muted">A shirt number is not a name or an identity. Numbers are only shown when several frames agree.</p>
+    </Card>
+  );
+}
+
 function TrackCard({ track, palette, active, onSelect }: { track: Track; palette: Record<string, string> | null; active: boolean; onSelect: () => void }) {
   const c = teamColor(palette ? track.team_cluster : null, palette);
   return (
@@ -316,7 +404,14 @@ function TrackCard({ track, palette, active, onSelect }: { track: Track; palette
             <span className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} />
             {track.shot_id.replace("shot_", "S")}·T{track.track_id.split("_").pop()}
           </span>
-          <span className="tabular text-muted">{track.observed_duration_seconds.toFixed(1)}s</span>
+          <span className="flex items-center gap-2">
+            {track.jersey_number?.value != null && (
+              <span className="rounded bg-text/10 px-1.5 font-mono font-semibold text-text" title={`Read in ${track.jersey_number.reads} of ${track.jersey_number.attempts} frames`}>
+                #{track.jersey_number.value}
+              </span>
+            )}
+            <span className="tabular text-muted">{track.observed_duration_seconds.toFixed(1)}s</span>
+          </span>
         </span>
         <span className="mt-1 block text-muted">
           {track.observed_frames} frames · conf {track.mean_detection_confidence.toFixed(2)}

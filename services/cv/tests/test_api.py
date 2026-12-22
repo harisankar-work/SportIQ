@@ -92,7 +92,11 @@ def test_full_analysis_flow_and_delete(client, short_clip):
     assert res["metrics"]["possession_percentage"]["value"] is None
     assert res["metrics"]["top_speed_kmh"]["value"] is None
     assert any("shot-local" in lim or "local to camera shots" in lim for lim in res["limitations"])
+    # Wide shot only: players are far too small for shirt numbers, so nothing may be guessed.
+    jn = res["metrics"]["jersey_numbers"]
+    assert jn["value"] is None and jn["status"] == "too_small"
     for t in res["tracks"]:
+        assert t["jersey_number"]["value"] is None
         assert t["track_id"].startswith(t["shot_id"] + "_track_")
         for o in t["observations"]:
             x1, y1, x2, y2 = o["bbox_xyxy"]
@@ -165,3 +169,37 @@ def test_rerun_gives_identical_metrics(client, short_clip):
     assert r1["metrics"]["tracked_appearances"] == r2["metrics"]["tracked_appearances"]
     assert r1["coverage"] == r2["coverage"]
     assert len(r1["tracks"]) == len(r2["tracks"])
+    assert r1["metrics"]["jersey_numbers"] == r2["metrics"]["jersey_numbers"]
+
+
+def test_jersey_numbers_can_be_switched_off(client, short_clip):
+    v = upload(client, short_clip).json()
+    a = client.post("/api/v1/analyses", json={"video_id": v["video_id"], "config": {"enable_jersey_numbers": False}}).json()
+    process_one(client.repo, client.app.state.settings)
+    res = client.get(f"/api/v1/analyses/{a['analysis_id']}/results").json()
+    assert res["metrics"]["jersey_numbers"]["status"] == "disabled"
+    assert res["analysis"]["jersey_number_reader"] is None
+    assert all(t["jersey_number"]["status"] == "disabled" for t in res["tracks"])
+
+
+def test_demo_clip_numbers_match_ground_truth(client, demo_clip):
+    """Integration: every number the pipeline reports on the demo is a real shirt in that shot."""
+    import json
+    truth = json.loads(demo_clip.with_name(demo_clip.name.replace(".webm", ".groundtruth.json")).read_text())
+    shirts = {(round(s["start"]), b["team"], b["number"]) for f in truth["frames"] for b in f["boxes"]
+              for s in [truth["shots"][f["shot"] - 1]] if b["number"] is not None}
+    v = upload(client, demo_clip).json()
+    a = client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()
+    process_one(client.repo, client.app.state.settings)
+    res = client.get(f"/api/v1/analyses/{a['analysis_id']}/results").json()
+    shot_start = {s["shot_id"]: round(s["start_seconds"]) for s in res["shots"]}
+    groups = res["metrics"]["jersey_numbers"]["value"]["groups"]
+    assert len(groups) >= 8 and any(len(g["shot_ids"]) > 1 for g in groups)
+    kit = {}
+    for g in groups:
+        for tid in g["track_ids"]:
+            shot = tid.rsplit("_track_", 1)[0]
+            matches = {team for (start, team, n) in shirts if start == shot_start[shot] and n == g["number"]}
+            assert matches, f"#{g['number']} in {shot} is not a shirt in that shot"
+            kit.setdefault(g["kit_group"], set()).update(matches)
+    assert all(len(v) == 1 for v in kit.values())  # each kit group maps to one real team
