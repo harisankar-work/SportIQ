@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+services/cv/var/
+
+# Node / Next
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Media and model weights: never commit footage of unclear rights or large weights
+*.mp4
+*.mov
+*.webm
+*.onnx
+*.pt
+data/samples/*
+!data/samples/README.md
+
+# Secrets
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db

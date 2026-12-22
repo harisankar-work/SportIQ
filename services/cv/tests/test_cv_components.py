@@ -1,0 +1,163 @@
+import numpy as np
+import pytest
+
+from app.pipeline.detection import Detection, PitchBlobDetector, footpoint_of
+from app.pipeline.pitch_calibration import CalibrationError, calibrate, image_to_pitch
+from app.pipeline.shot_detection import ShotConfig, ShotSegmenter
+from app.pipeline.team_clustering import cluster_teams
+from app.pipeline.tracking import ShotLocalTracker, TrackerConfig
+
+
+def solid(bgr, h=90, w=160):
+    img = np.zeros((h, w, 3), np.uint8)
+    img[:] = bgr
+    return img
+
+
+GREEN, RED, WHITE = (50, 150, 50), (40, 40, 200), (250, 250, 250)
+
+
+# ---------------- shot detection ----------------
+def test_hard_cut_detected_and_shots_typed():
+    seg = ShotSegmenter(sample_interval=0.2)
+    cuts = []
+    for i in range(30):
+        t = i * 0.2
+        frame = solid(GREEN) if t < 3 else solid(RED)
+        if seg.update(t, frame) and i > 0:
+            cuts.append(t)
+    shots = seg.finalize(6.0)
+    assert cuts == [pytest.approx(3.0)]
+    assert [seg.classify(s)[0] for s in shots] == ["wide", "close_up_or_non_pitch"]
+
+
+def test_min_shot_duration_debounce_suppresses_flash():
+    seg = ShotSegmenter(ShotConfig(min_shot_seconds=1.0), sample_interval=0.2)
+    starts = 0
+    for i in range(30):
+        t = i * 0.2
+        # a single white flash frame right after a real cut at 2.0 s
+        frame = solid(GREEN) if t < 2.0 else (solid(WHITE) if i == 11 else solid(RED))
+        starts += seg.update(t, frame)
+    shots = seg.finalize(6.0)
+    assert starts == len(shots) == 2  # flash at 2.2 s did not create a micro-shot
+
+
+# ---------------- detection ----------------
+def test_footpoint_is_bottom_centre():
+    assert footpoint_of((10, 20, 30, 80)) == (20, 80)
+    assert Detection((0, 0, 4, 10), 0.9).area == 40
+
+
+def test_pitch_blob_detector_finds_players_and_ignores_closeups():
+    img = solid(GREEN, 360, 640)
+    for x in (100, 300, 500):
+        img[200:240, x:x + 14] = (40, 40, 200)
+    dets = PitchBlobDetector().predict(img)
+    assert len(dets) == 3
+    assert all(0 <= d.confidence <= 1 for d in dets)
+    assert PitchBlobDetector().predict(solid(RED, 360, 640)) == []
+
+
+# ---------------- tracking ----------------
+def test_single_moving_box_keeps_one_track():
+    trk = ShotLocalTracker(TrackerConfig())
+    trk.reset("shot_001")
+    for k in range(10):
+        trk.update([Detection((100 + 4 * k, 100, 116 + 4 * k, 144), 0.9)], k * 0.2, k)
+    tracks = trk.all_tracks()
+    assert len(tracks) == 1 and len(tracks[0].observations) == 10
+    assert tracks[0].track_id == "shot_001_track_01"
+
+
+def test_tracker_resets_at_shot_boundary():
+    trk = ShotLocalTracker(TrackerConfig())
+    trk.reset("shot_001")
+    for k in range(3):
+        trk.update([Detection((100, 100, 116, 144), 0.9)], k * 0.2, k)
+    trk.reset("shot_002")  # camera cut: same pixel location must NOT continue the track
+    for k in range(3, 6):
+        trk.update([Detection((100, 100, 116, 144), 0.9)], k * 0.2, k)
+    ids = sorted(t.track_id for t in trk.all_tracks())
+    assert ids == ["shot_001_track_01", "shot_002_track_01"]
+
+
+def test_low_confidence_detection_recovers_existing_track_but_never_starts_one():
+    trk = ShotLocalTracker(TrackerConfig(high_threshold=0.6, low_threshold=0.3, new_track_threshold=0.6))
+    trk.reset("shot_001")
+    trk.update([Detection((100, 100, 116, 144), 0.9)], 0.0, 0)
+    trk.update([Detection((102, 100, 118, 144), 0.4)], 0.2, 1)  # occluded: low score
+    trk.update([Detection((400, 100, 416, 144), 0.4)], 0.4, 2)  # low score elsewhere: ignored
+    tracks = trk.all_tracks()
+    assert len(tracks) == 1 and len(tracks[0].observations) == 2
+
+
+# ---------------- team clustering ----------------
+def _feats(centre, n_tracks, rng, noise=3.0):
+    return {f"t{centre[0]}_{i}": [np.array(centre, np.float32) + rng.normal(0, noise, 3) for _ in range(4)] for i in range(n_tracks)}
+
+
+def test_team_clustering_resolves_clear_kits():
+    rng = np.random.default_rng(0)
+    feats = {**_feats((60, 180, 160), 5, rng), **_feats((140, 120, 80), 5, rng)}
+    r = cluster_teams(feats)
+    assert r.status == "resolved"
+    labels = {tid: lab for tid, (lab, _) in r.assignments.items()}
+    a = {labels[t] for t in feats if t.startswith("t60")}
+    b = {labels[t] for t in feats if t.startswith("t140")}
+    assert len(a) == 1 and len(b) == 1 and a != b
+
+
+def test_team_clustering_abstains_when_kits_overlap():
+    rng = np.random.default_rng(1)
+    feats = {**_feats((100, 130, 130), 5, rng, 6), **_feats((104, 132, 128), 5, rng, 6)}
+    r = cluster_teams(feats)
+    assert r.status == "unresolved"
+    assert all(lab == "unresolved" for lab, _ in r.assignments.values())
+
+
+def test_team_clustering_insufficient_data_returns_unknown():
+    rng = np.random.default_rng(2)
+    r = cluster_teams(_feats((60, 180, 160), 2, rng))
+    assert r.status == "insufficient_data"
+
+
+def test_outlier_kit_is_left_unresolved():
+    rng = np.random.default_rng(3)
+    feats = {**_feats((60, 180, 160), 5, rng), **_feats((140, 120, 80), 5, rng), "referee": [np.array([250, 128, 250], np.float32)] * 4}
+    r = cluster_teams(feats)
+    assert r.status == "resolved"
+    assert r.assignments["referee"][0] == "unresolved"
+
+
+# ---------------- pitch calibration ----------------
+PITCH = np.array([[0, 0], [105, 0], [105, 68], [0, 68], [52.5, 34]], float)
+
+
+def _project(H, pts):
+    p = np.c_[pts, np.ones(len(pts))] @ H.T
+    return p[:, :2] / p[:, 2:]
+
+
+def test_homography_maps_points_within_tolerance():
+    H_true = np.array([[8.0, 2.0, 100.0], [0.5, 6.0, 80.0], [0.0005, 0.002, 1.0]])
+    img = _project(H_true, PITCH)
+    c = calibrate(img[:4], PITCH[:4], holdout_image_points=img[4:], holdout_pitch_points=PITCH[4:])
+    assert c.status == "calibrated"
+    assert c.reprojection_error_m < 0.01 and c.holdout_error_m < 0.05
+    assert np.allclose(image_to_pitch(c.homography, img), PITCH, atol=0.05)
+
+
+def test_degenerate_points_rejected():
+    with pytest.raises(CalibrationError):
+        calibrate([[0, 0], [1, 1], [2, 2], [3, 3]], PITCH[:4])  # collinear
+    with pytest.raises(CalibrationError):
+        calibrate([[0, 0], [1, 0], [1, 1]], PITCH[:3])  # too few
+
+
+def test_unstable_calibration_rejected_by_holdout_error():
+    H_true = np.array([[8.0, 2.0, 100.0], [0.5, 6.0, 80.0], [0.0005, 0.002, 1.0]])
+    img = _project(H_true, PITCH)
+    bad_holdout = img[4:] + 60  # e.g. user mis-clicked the centre spot
+    c = calibrate(img[:4], PITCH[:4], holdout_image_points=bad_holdout, holdout_pitch_points=PITCH[4:])
+    assert c.status == "rejected"

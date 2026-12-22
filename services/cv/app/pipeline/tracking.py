@@ -1,0 +1,192 @@
+"""Shot-local multi-object tracking.
+
+A compact re-implementation of the ByteTrack association strategy
+(Zhang et al., 2022; reference code MIT-licensed) - written from the paper,
+not copied:
+
+1. Predict every track with a constant-velocity Kalman filter (cv2.KalmanFilter).
+2. Match high-confidence detections to tracks with the Hungarian algorithm on
+   a buffered-IoU cost (boxes enlarged so sparse 5 FPS sampling still overlaps).
+3. Match leftover tracks to low-confidence detections (recovers occluded players).
+4. Start tracks from unmatched high-confidence detections; drop tracks lost for
+   too long.
+
+Tracks are reset at every confirmed camera cut. Track IDs are local to a shot
+and are NOT player identities.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from .detection import Detection, footpoint_of
+
+
+@dataclass
+class TrackerConfig:
+    high_threshold: float = 0.55
+    low_threshold: float = 0.35
+    new_track_threshold: float = 0.55
+    match_cost_max: float = 0.8  # 1 - buffered IoU
+    low_match_cost_max: float = 0.6
+    buffer_scale: float = 0.6  # each side enlarged by this fraction of box size
+    max_lost_frames: int = 5
+
+
+@dataclass
+class Observation:
+    timestamp_seconds: float
+    bbox_xyxy: tuple[float, float, float, float]
+    confidence: float
+    sample_index: int
+
+    @property
+    def footpoint(self) -> tuple[float, float]:
+        return footpoint_of(self.bbox_xyxy)
+
+
+def _make_kalman(box: tuple[float, float, float, float]) -> cv2.KalmanFilter:
+    kf = cv2.KalmanFilter(8, 4)
+    kf.transitionMatrix = np.eye(8, dtype=np.float32)
+    for i in range(4):
+        kf.transitionMatrix[i, i + 4] = 1.0
+    kf.measurementMatrix = np.eye(4, 8, dtype=np.float32)
+    kf.processNoiseCov = np.diag([1, 1, 1, 1, 0.5, 0.5, 0.1, 0.1]).astype(np.float32)
+    kf.measurementNoiseCov = np.diag([2, 2, 4, 4]).astype(np.float32)
+    kf.errorCovPost = np.diag([10, 10, 10, 10, 100, 100, 100, 100]).astype(np.float32)
+    kf.statePost = np.array([*_to_cxcywh(box), 0, 0, 0, 0], dtype=np.float32).reshape(8, 1)
+    return kf
+
+
+def _to_cxcywh(b):
+    x1, y1, x2, y2 = b
+    return ((x1 + x2) / 2, (y1 + y2) / 2, max(1.0, x2 - x1), max(1.0, y2 - y1))
+
+
+def _to_xyxy(c):
+    cx, cy, w, h = c
+    w, h = max(1.0, w), max(1.0, h)
+    return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+
+
+def buffered_iou_matrix(a: list[tuple], b: list[tuple], scale: float) -> np.ndarray:
+    if not a or not b:
+        return np.zeros((len(a), len(b)), dtype=np.float32)
+
+    def buf(box):
+        x1, y1, x2, y2 = box
+        dw, dh = (x2 - x1) * scale, (y2 - y1) * scale
+        return np.array([x1 - dw, y1 - dh, x2 + dw, y2 + dh], dtype=np.float32)
+
+    A = np.stack([buf(x) for x in a])
+    B = np.stack([buf(x) for x in b])
+    ix1 = np.maximum(A[:, None, 0], B[None, :, 0])
+    iy1 = np.maximum(A[:, None, 1], B[None, :, 1])
+    ix2 = np.minimum(A[:, None, 2], B[None, :, 2])
+    iy2 = np.minimum(A[:, None, 3], B[None, :, 3])
+    inter = np.clip(ix2 - ix1, 0, None) * np.clip(iy2 - iy1, 0, None)
+    area_a = (A[:, 2] - A[:, 0]) * (A[:, 3] - A[:, 1])
+    area_b = (B[:, 2] - B[:, 0]) * (B[:, 3] - B[:, 1])
+    union = area_a[:, None] + area_b[None, :] - inter
+    return np.where(union > 0, inter / union, 0.0).astype(np.float32)
+
+
+@dataclass
+class Track:
+    local_id: int
+    shot_id: str
+    kf: cv2.KalmanFilter
+    observations: list[Observation] = field(default_factory=list)
+    lost_frames: int = 0
+    predicted_box: tuple[float, float, float, float] | None = None
+
+    @property
+    def track_id(self) -> str:
+        return f"{self.shot_id}_track_{self.local_id:02d}"
+
+    def predict(self) -> tuple[float, float, float, float]:
+        state = self.kf.predict().reshape(-1)
+        self.predicted_box = _to_xyxy(state[:4])
+        return self.predicted_box
+
+    def update(self, det: Detection, timestamp: float, sample_index: int, correct: bool = True) -> None:
+        # A brand-new track has no prior prediction (statePre/errorCovPre are
+        # zero), so correcting would wipe the state seeded in _make_kalman.
+        if correct:
+            self.kf.correct(np.array(_to_cxcywh(det.bbox_xyxy), dtype=np.float32).reshape(4, 1))
+        self.observations.append(
+            Observation(timestamp, tuple(round(v, 1) for v in det.bbox_xyxy), det.confidence, sample_index)
+        )
+        self.lost_frames = 0
+
+
+class ShotLocalTracker:
+    def __init__(self, config: TrackerConfig | None = None):
+        self.config = config or TrackerConfig()
+        self.shot_id = "shot_000"
+        self.active: list[Track] = []
+        self.finished: list[Track] = []
+        self._next_id = 1
+
+    def reset(self, shot_id: str) -> None:
+        """Close every track (camera cut) and start a fresh ID space for the new shot."""
+        self.finished.extend(self.active)
+        self.active = []
+        self._next_id = 1
+        self.shot_id = shot_id
+
+    def _assign(self, tracks: list[Track], dets: list[Detection], max_cost: float):
+        if not tracks or not dets:
+            return [], list(range(len(tracks))), list(range(len(dets)))
+        cost = 1.0 - buffered_iou_matrix([t.predicted_box for t in tracks], [d.bbox_xyxy for d in dets], self.config.buffer_scale)
+        rows, cols = linear_sum_assignment(cost)
+        matches, ut, ud = [], set(range(len(tracks))), set(range(len(dets)))
+        for r, c in zip(rows, cols):
+            if cost[r, c] <= max_cost:
+                matches.append((r, c))
+                ut.discard(r)
+                ud.discard(c)
+        return matches, sorted(ut), sorted(ud)
+
+    def update(self, detections: list[Detection], timestamp: float, sample_index: int) -> list[Track]:
+        cfg = self.config
+        for t in self.active:
+            t.predict()
+        high = [d for d in detections if d.confidence >= cfg.high_threshold]
+        low = [d for d in detections if cfg.low_threshold <= d.confidence < cfg.high_threshold]
+
+        matches, unmatched_t, unmatched_hd = self._assign(self.active, high, cfg.match_cost_max)
+        for ti, di in matches:
+            self.active[ti].update(high[di], timestamp, sample_index)
+
+        remaining = [self.active[i] for i in unmatched_t]
+        m2, unmatched_t2, _ = self._assign(remaining, low, cfg.low_match_cost_max)
+        for ti, di in m2:
+            remaining[ti].update(low[di], timestamp, sample_index)
+        for i in unmatched_t2:
+            remaining[i].lost_frames += 1
+
+        for di in unmatched_hd:
+            d = high[di]
+            if d.confidence >= cfg.new_track_threshold:
+                t = Track(self._next_id, self.shot_id, _make_kalman(d.bbox_xyxy))
+                t.predicted_box = d.bbox_xyxy
+                t.update(d, timestamp, sample_index, correct=False)
+                self._next_id += 1
+                self.active.append(t)
+
+        still = []
+        for t in self.active:
+            if t.lost_frames > cfg.max_lost_frames:
+                self.finished.append(t)
+            else:
+                still.append(t)
+        self.active = still
+        return [t for t in self.active if t.lost_frames == 0]
+
+    def all_tracks(self) -> list[Track]:
+        return self.finished + self.active

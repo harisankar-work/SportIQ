@@ -1,0 +1,10 @@
+fastapi==0.168.4
+httpx==0.29.0
+numpy==2.5.5
+opencv-python-headless==4.13.0.92
+pydantic==2.14.4
+pytest==9.2.0
+python-multipart==0.0.37
+scipy==1.18.1
+starlette==1.11.2
+uvicorn==0.58.0

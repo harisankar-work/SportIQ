@@ -1,1 +1,117 @@
 # SportIQ
+
+**See the game behind the highlights.** SportIQ turns football footage into player detections, shot-local movement tracks, activity maps and a shot timeline. It also gives an honest report of how much of the footage could actually be measured.
+
+- **YouTube links are for manual tagging only.** SportIQ plays them in YouTube's official embedded player and lets you tag goals, shots, cards and key moments as you watch. It never downloads, scrapes, captures or automatically analyses them ([why](docs/PRIVACY_AND_RIGHTS.md)).
+- **Computer-vision analysis runs on video files you upload**, provided you have the right to process them.
+- **Open source, CPU-only:** every CV step runs on OpenCV, with no GPU and no proprietary model weights required.
+
+## What it does
+
+| Step | How | OpenCV used |
+|---|---|---|
+| Media validation | Container signature sniffing, ffprobe (if installed) or OpenCV probe, size/duration/dimension limits | `VideoCapture` |
+| Frame sampling | Configurable FPS (default 5), presentation timestamps preserved | `VideoCapture.grab/retrieve`, `resize` |
+| Shot-boundary detection | HSV histogram Bhattacharyya distance + adaptive threshold + min-shot debounce; shots typed by pitch-green ratio | `calcHist`, `compareHist`, `inRange` |
+| Player detection | Default: classical pitch-segmentation blob detector. Alternatives: OpenCV HOG people detector, or any YOLO-format ONNX model via `cv2.dnn` | morphology, `connectedComponentsWithStats`, `HOGDescriptor`, `dnn`, `NMSBoxes` |
+| Tracking | ByteTrack-style two-stage association, reset at every cut; IDs are shot-local | `KalmanFilter` (+ SciPy Hungarian) |
+| Kit-colour groups | Torso Lab colour, k-means with separation check; abstains when unclear | `cvtColor` (Lab/HSV), `kmeans` |
+| Shirt numbers (experimental) | Kit-contrast mask, digit components, HOG + k-nearest-neighbours, multi-frame vote; abstains when too small | `threshold` (Otsu), `connectedComponentsWithStats`, `HOGDescriptor`, `ml.KNearest` |
+| Pitch calibration | Click ≥ 4 landmarks on a wide shot in the UI → homography with an error gate; four-point fits flagged as unverified | `findHomography`, `perspectiveTransform` |
+| Camera-motion compensation | Pitch corners (players masked) tracked with Lucas-Kanade flow, RANSAC similarity per frame, chained within a shot, so one calibration covers a panning shot | `goodFeaturesToTrack`, `calcOpticalFlowPyrLK`, `estimateAffinePartial2D` |
+| Broadcast view | Second pass over the upload: glowing kit-colour rings (true 1 m circles on calibrated shots), shirt-number tags, camera-compensated trails, team-shape hulls, live mini-map with camera field of view and nearest-visible-player zones, title card, shot lower-thirds; plus a tactical-snapshot image | `warpPerspective`-style projection, `fillPoly`, `convexHull`, `GaussianBlur`, `addWeighted`, `VideoWriter` (VP8) |
+| Activity maps & annotation | Time-normalised footpoint heatmaps, annotated preview, shot thumbnails | `GaussianBlur`, `applyColorMap`, drawing, `VideoWriter` |
+
+### Manual match tagging (YouTube)
+
+`/tag` takes a YouTube link and opens `/tag/<videoId>`: the video plays in YouTube's IFrame Player API (privacy-enhanced host), and keyboard shortcuts tag the current playback time. G goal, S shot, V save, H big chance, C corner, F foul, O offside, Y/R cards, U substitution, M key moment; A/B/N choose the side; digits add a shirt number; Space, ← and → control playback; Ctrl/⌘+Z undoes. Tags can be edited, nudged ±1 s and clicked on a timeline to seek. The page shows a running score and per-side counts and exports CSV or JSON. Tags are saved in the browser's local storage only; the server never receives them. Logic and validation live in `apps/web/lib/tags.ts`.
+
+**Deliberately not measured:** possession, passes, distance, speed, player identity, ratings and xG. Highlights cannot support them. See [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) §7.
+
+## Repository layout
+
+```
+apps/web/            Next.js 16 (App Router, TypeScript, Tailwind 4) UI
+services/cv/         FastAPI + OpenCV pipeline, SQLite job store, background worker
+  app/pipeline/      media, sampling, shot_detection, detection, tracking,
+                     team_clustering, jersey_numbers, pitch_calibration, camera_motion,
+                     broadcast, metrics, annotation, runner
+  app/demo/          synthetic, rights-free demo clip generator (with ground truth)
+  tests/             pytest unit + integration tests
+scripts/             evaluate_synthetic.py, run_demo.py
+docs/                product spec, model card, evaluation, data sources, privacy & rights
+data/                samples/ and annotations/ (rights-cleared material only)
+```
+
+## Run it locally
+
+Requirements: **Python 3.11–3.12** and **Node.js ≥ 22.18**. FFmpeg is optional (used for `ffprobe` when present).
+
+### Windows (PowerShell)
+
+```powershell
+cd services\cv
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m uvicorn app.main:app --port 8000
+```
+
+In a second terminal:
+
+```powershell
+cd apps\web
+npm install
+npm run dev
+```
+
+### macOS / Linux
+
+```bash
+cd services/cv
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m uvicorn app.main:app --port 8000
+# second terminal
+cd apps/web && npm install && npm run dev
+```
+
+Open http://localhost:3000 and click **Run the demo analysis**. The API health check is at http://localhost:8000/health.
+
+By default the analysis worker runs as a thread inside the API process (`SPORTIQ_EMBEDDED_WORKER=true`). For a separate worker process, set it to `false` and run `python -m app.worker` from `services/cv`. Configuration lives in [.env.example](.env.example). The worker also deletes old uploads and results according to the retention settings (see [docs/PRIVACY_AND_RIGHTS.md](docs/PRIVACY_AND_RIGHTS.md)).
+
+Docker: `docker compose up --build` (API, worker, web). The compose file was written without Docker available in the build environment, so it has not been run yet.
+
+## Tests and evaluation
+
+```bash
+# CV service: unit + integration (upload → job → worker → results, cancel, delete, retry, traversal)
+cd services/cv && .venv/Scripts/python -m pytest -q        # Windows path; use .venv/bin/python on macOS/Linux
+
+# Web: YouTube URL parser and tagging tests, type-check, lint, production build
+cd apps/web && npm test && npm run typecheck && npm run lint && npm run build
+
+# End-to-end demo from the command line, and the synthetic evaluation report
+services/cv/.venv/Scripts/python scripts/run_demo.py
+services/cv/.venv/Scripts/python scripts/evaluate_synthetic.py
+```
+
+Current results are in [docs/EVALUATION.md](docs/EVALUATION.md). They come from a **synthetic** clip and are not real-world accuracy claims.
+
+## API (v1)
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/v1/youtube/resolve` | Parse + validate a YouTube URL → official embed URL, optional official metadata. Preview only. |
+| POST | `/api/v1/videos` | Multipart upload (`file`, `confirm_rights=true`) → opaque `video_id` + metadata |
+| GET / DELETE | `/api/v1/videos/{id}` | Metadata / delete original, derived files and results |
+| GET | `/api/v1/videos/{id}/stream` | Original upload (for the overlay player), while retained |
+| POST | `/api/v1/demo` | Register the synthetic demo clip as a video |
+| POST | `/api/v1/analyses` | Queue an analysis `{video_id, config}` |
+| GET | `/api/v1/analyses/{id}` | Job status (stage, honest progress, message) |
+| GET | `/api/v1/analyses/{id}/results` | Versioned result JSON (schema 1.0) |
+| POST | `/api/v1/analyses/{id}/cancel`, `/retry` | Cancel / re-run |
+| GET | `/api/v1/artifacts/{analysis_id}/{name}` | Heatmaps, thumbnails, annotated preview, CSV/JSON exports |
+
+## Status
+
+MVP vertical slice per [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md): phases 1–5 are implemented, including the calibration UI and the broadcast view (spec Amendment 3). Still to do before calling the MVP complete: evaluation on held-out **real** labelled footage, a licence-reviewed learned detector, and the Phase 6 release QA. See [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/MODEL_CARD.md](docs/MODEL_CARD.md).

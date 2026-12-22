@@ -1,0 +1,528 @@
+"""End-to-end analysis of one uploaded video. Called by the background worker."""
+
+from __future__ import annotations
+
+import csv
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+from ..config import PIPELINE_VERSION, SCHEMA_VERSION, Settings
+from ..storage.repository import Repository
+from . import metrics as M
+from .annotation import AnnotatedVideoWriter, draw_annotations, render_heatmap, save_thumbnail
+from . import jersey_numbers as JN
+from .detection import build_detector, filter_detections
+from .media import inspect_media
+from .pitch_calibration import CalibrationError, calibrate, image_to_pitch, on_pitch
+from . import broadcast as BC
+from .camera_motion import CameraMotionEstimator, ShotMotionSummary
+from .sampling import sample_frames
+from .shot_detection import ShotSegmenter, green_ratio
+from .team_clustering import cluster_teams, torso_feature
+from .tracking import ShotLocalTracker, TrackerConfig
+
+
+class AnalysisCancelled(Exception):
+    pass
+
+
+STANDARD_LIMITATIONS = [
+    "Track IDs are local to camera shots and do not identify real players.",
+    "Highlights are an incomplete sample of a match; nothing here is a full-match statistic.",
+    "Positions are screen-space unless a shot has a validated pitch calibration.",
+]
+
+
+def _iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict:
+    started_at = _iso()
+    t0 = time.perf_counter()
+    analysis = repo.get_analysis(analysis_id)
+    if analysis is None:
+        raise AnalysisCancelled()
+    video = repo.get_video(analysis["video_id"])
+    path = repo.stored_video_file(analysis["video_id"])
+    if video is None or path is None:
+        raise AnalysisCancelled()
+    cfg = analysis["config"]
+    sample_fps = float(cfg.get("sample_fps", settings.sample_fps))
+    conf_threshold = float(cfg.get("detector_confidence", settings.detector_confidence))
+    enable_team = bool(cfg.get("enable_team_clustering", True))
+    enable_pitch = bool(cfg.get("enable_pitch_calibration", False))
+    enable_numbers = bool(cfg.get("enable_jersey_numbers", True))
+    enable_broadcast = bool(cfg.get("enable_broadcast_render", True))
+    is_demo_video = str(video["original_filename"]).startswith("sportiq_synthetic_demo")
+    # The "demo_generator" label is only honoured for the registered demo clip.
+    calibration_source = "demo_generator" if is_demo_video and cfg.get("calibration_source") == "demo_generator" else "user"
+    detector_kind = cfg.get("detector", settings.detector)
+    out_dir = repo.analysis_dir(analysis_id)
+
+    def check_cancel():
+        if repo.is_cancel_requested(analysis_id):
+            raise AnalysisCancelled()
+
+    repo.update_progress(analysis_id, "inspecting", "Inspecting video.", 1)
+    info = inspect_media(path)
+    duration = info.duration_seconds
+    check_cancel()
+
+    detector = build_detector(detector_kind, settings.onnx_model_path)
+    segmenter = ShotSegmenter(sample_interval=1.0 / sample_fps)
+    tracker = ShotLocalTracker(
+        TrackerConfig(
+            low_threshold=conf_threshold,
+            high_threshold=min(0.9, conf_threshold + 0.2),
+            new_track_threshold=min(0.9, conf_threshold + 0.2),
+        )
+    )
+    features: dict[str, list[np.ndarray]] = defaultdict(list)
+    number_reads: dict[str, list[JN.NumberRead]] = defaultdict(list)
+    digit_classifier = JN.get_classifier() if enable_numbers else None
+    trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=15))
+    writer: AnnotatedVideoWriter | None = None
+    shot_frames: dict[str, np.ndarray] = {}
+    best_bg: tuple[float, np.ndarray] | None = None
+    raw_detection_count = 0
+    sampled = 0
+    scale = 1.0
+    frame_size = (info.width, info.height)
+    motion = CameraMotionEstimator() if enable_pitch else None
+    cam_samples: dict[str, list[tuple[float, np.ndarray, str, int]]] = defaultdict(list)
+
+    repo.update_progress(analysis_id, "analysing_frames", "Detecting camera cuts and players; tracking within each shot.", 3)
+    for f in sample_frames(path, sample_fps, settings.analysis_width, info.fps):
+        if f.index % 5 == 0:
+            check_cancel()
+        sampled += 1
+        scale = f.scale
+        if segmenter.update(f.timestamp_seconds, f.image):
+            tracker.reset(segmenter.current.shot_id)
+            trails.clear()
+            if motion is not None:
+                motion.reset()
+        shot = segmenter.current
+        if shot.shot_id not in shot_frames or shot.frame_count == 3:
+            shot_frames[shot.shot_id] = f.image.copy()
+
+        g = green_ratio(f.image)
+        if best_bg is None or g > best_bg[0]:
+            best_bg = (g, f.image.copy())
+
+        min_area = 0.00012 * f.image.shape[0] * f.image.shape[1]
+        dets = filter_detections(detector.predict(f.image), conf_threshold, min_area)
+        raw_detection_count += len(dets)
+        if motion is not None:
+            step = motion.update(f.image, [d.bbox_xyxy for d in dets])
+            cam_samples[shot.shot_id].append((f.timestamp_seconds, step.H_ref_from_cur, step.status, step.inliers))
+        updated = tracker.update(dets, f.timestamp_seconds, f.index)
+
+        boxes = []
+        for t in updated:
+            ob = t.observations[-1]
+            boxes.append((t.track_id, ob.bbox_xyxy, ob.confidence))
+            trails[t.track_id].append(tuple(int(v) for v in ob.footpoint))
+            if enable_team and len(t.observations) % 2 == 1 and len(features[t.track_id]) < 12:
+                feat = torso_feature(f.image, ob.bbox_xyxy)
+                if feat is not None:
+                    features[t.track_id].append(feat)
+            if digit_classifier is not None and len(number_reads[t.track_id]) < JN.MAX_READS_PER_TRACK:
+                number_reads[t.track_id].append(JN.read_number(f.image, ob.bbox_xyxy, digit_classifier))
+
+        if writer is None:
+            h, w = f.image.shape[:2]
+            writer = AnnotatedVideoWriter(out_dir / "annotated_preview", sample_fps, (w, h), threaded=True)
+        writer.write(draw_annotations(f.image, boxes, {}, {}, dict(trails), f.timestamp_seconds, shot.shot_id))
+
+        if f.index % 10 == 0 and duration > 0:
+            pct = 3 + 85 * min(1.0, f.timestamp_seconds / duration)
+            repo.update_progress(
+                analysis_id, "analysing_frames",
+                f"Detecting players and tracking movement ({f.timestamp_seconds:.0f}s of {duration:.0f}s).", pct,
+            )
+    if writer:
+        writer.close()
+    if sampled == 0:
+        raise RuntimeError("No frames could be decoded from this video.")
+    check_cancel()
+
+    # ---------- shots ----------
+    repo.update_progress(analysis_id, "building_report", "Grouping kit colours and building the visual report.", 90)
+    shots = segmenter.finalize(duration)
+    tracks = tracker.all_tracks()
+    stable = [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS]
+    stable_by_shot: dict[str, int] = defaultdict(int)
+    for t in stable:
+        stable_by_shot[t.shot_id] += 1
+
+    calibrations_cfg = cfg.get("pitch_calibrations") or {}
+    timed_calibrations = sorted(cfg.get("pitch_calibrations_by_time") or [], key=lambda c: c.get("t", 0.0))
+    inv_scale = 1.0 / scale if scale else 1.0
+    cameras: dict[str, BC.ShotCamera] = {}
+    shot_rows, summaries, shot_meta = [], [], {}
+    for s in shots:
+        shot_type, quality, flags = segmenter.classify(s)
+        calib = {"status": "not_attempted", "reprojection_error": None, "holdout_error": None}
+        samples = cam_samples.get(s.shot_id, [])
+        pts = calibrations_cfg.get(s.shot_id)
+        t_cal = samples[0][0] if samples else s.start_seconds
+        if pts is None:
+            pts = next((c for c in timed_calibrations if s.start_seconds - 1e-6 <= c.get("t", -1) < s.end_seconds), None)
+            if pts is not None:
+                t_cal = float(pts["t"])
+        H_by_ts: dict[float, np.ndarray] = {}
+        motion_summary = ShotMotionSummary(frames=len(samples), lost=sum(1 for x in samples if x[2] == "lost"),
+                                           inliers=[x[3] for x in samples if x[2] == "tracked"])
+        if enable_pitch and pts is not None:
+            if shot_type != "wide":
+                calib = {"status": "rejected_not_wide", "reprojection_error": None, "holdout_error": None}
+            else:
+                try:
+                    c = calibrate(pts["image_points"], pts["pitch_points"], pts.get("holdout_image_points"), pts.get("holdout_pitch_points"))
+                    calib = {"status": c.status, "reprojection_error": c.reprojection_error_m, "holdout_error": c.holdout_error_m,
+                             "calibrated_at_seconds": round(t_cal, 3), "source": calibration_source,
+                             "points": len(pts["image_points"]),
+                             # Four points always fit exactly, so the error says nothing; five or more (or a holdout) can be checked.
+                             "fit_check": "checked" if len(pts["image_points"]) > 4 or pts.get("holdout_image_points") else "unverified_minimum_points"}
+                    if c.status == "calibrated" and samples:
+                        H_by_ts = _propagate_calibration(c.homography, samples, t_cal, inv_scale, 1.0 / sample_fps)
+                        calib["camera_motion"] = motion_summary.to_dict()
+                        calib["projected_frames"] = len(H_by_ts)
+                        if not H_by_ts:
+                            calib["status"] = "calibration_frame_not_sampled"
+                except (CalibrationError, KeyError, TypeError, ValueError) as exc:
+                    calib = {"status": "failed", "reprojection_error": None, "holdout_error": None, "reason": str(exc)}
+        elif enable_pitch:
+            calib["status"] = "not_provided"
+        if samples:
+            cameras[s.shot_id] = BC.ShotCamera([x[0] for x in samples], [H_by_ts.get(x[0]) for x in samples])
+        H = H_by_ts or None
+        shot_meta[s.shot_id] = (shot_type, quality, H)
+        thumb_name = f"thumb_{s.shot_id}.jpg"
+        if s.shot_id in shot_frames:
+            save_thumbnail(shot_frames[s.shot_id], out_dir / thumb_name)
+        summaries.append(M.ShotSummary(s.shot_id, s.start_seconds, s.end_seconds, shot_type, quality, stable_by_shot[s.shot_id]))
+        shot_rows.append({
+            "shot_id": s.shot_id,
+            "start_seconds": round(s.start_seconds, 3),
+            "end_seconds": round(s.end_seconds, 3),
+            "duration_seconds": round(s.duration, 3),
+            "shot_type": shot_type,
+            "tracking_reset": True,
+            "quality": quality,
+            "flags": flags,
+            "mean_pitch_green_ratio": round(s.mean_green_ratio, 4),
+            "cut_score": s.cut_score,
+            "stable_tracks": stable_by_shot[s.shot_id],
+            "thumbnail": f"/api/v1/artifacts/{analysis_id}/{thumb_name}" if s.shot_id in shot_frames else None,
+            "pitch_calibration": calib,
+        })
+
+    # ---------- team grouping ----------
+    if enable_team:
+        eligible = {t.track_id: features.get(t.track_id, []) for t in stable if shot_meta[t.shot_id][1] != "unusable"}
+        team = cluster_teams(eligible)
+    else:
+        team = None
+
+    # ---------- tracks ----------
+    inv = 1.0 / scale if scale else 1.0
+    frame_w, frame_h = frame_size
+    track_rows = []
+    points_all: list[tuple[float, float]] = []
+    points_team: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    pitch_points: list[tuple[float, float]] = []
+    observed_seconds_team: dict[str, float] = defaultdict(float)
+    interval = 1.0 / sample_fps
+    for t in tracks:
+        shot_type, quality, H = shot_meta.get(t.shot_id, ("unknown", "unusable", None))
+        obs = t.observations
+        confs = [o.confidence for o in obs]
+        mean_conf = float(np.mean(confs)) if confs else 0.0
+        flags = M.track_flags(len(obs), [o.sample_index for o in obs], mean_conf)
+        team_label, team_conf = ("unresolved", 0.0)
+        if team and t.track_id in team.assignments:
+            team_label, team_conf = team.assignments[t.track_id]
+        obs_rows = []
+        foot_src = np.array([[o.footpoint[0] * inv, o.footpoint[1] * inv] for o in obs]) if obs else np.zeros((0, 2))
+        for i, o in enumerate(obs):
+            bb = [round(v * inv, 1) for v in o.bbox_xyxy]
+            fp = [round(foot_src[i][0], 1), round(foot_src[i][1], 1)]
+            pxy = None
+            Hs = H.get(o.timestamp_seconds) if H else None
+            if Hs is not None:
+                p = image_to_pitch(Hs, foot_src[i:i + 1])
+                if on_pitch(p)[0]:
+                    pxy = [round(float(p[0][0]), 2), round(float(p[0][1]), 2)]
+            obs_rows.append({
+                "timestamp_seconds": o.timestamp_seconds,
+                "bbox_xyxy": bb,
+                "footpoint_image_xy": fp,
+                "pitch_xy_m": pxy,
+                "confidence": round(o.confidence, 4),
+            })
+        usable_for_maps = len(obs) >= M.MIN_TRACK_OBSERVATIONS and quality != "unusable"
+        if usable_for_maps:
+            for row in obs_rows:
+                nx, ny = row["footpoint_image_xy"][0] / frame_w, row["footpoint_image_xy"][1] / frame_h
+                points_all.append((nx, ny))
+                if team and team.status == "resolved":
+                    points_team[team_label].append((nx, ny))
+                if row["pitch_xy_m"] is not None:
+                    pitch_points.append(tuple(row["pitch_xy_m"]))
+            observed_seconds_team[team_label] += len(obs) * interval
+        span = (obs[-1].timestamp_seconds - obs[0].timestamp_seconds + interval) if obs else 0.0
+        track_rows.append({
+            "track_id": t.track_id,
+            "shot_id": t.shot_id,
+            "team_cluster": team_label if team else None,
+            "team_confidence": team_conf if team else None,
+            "observed_duration_seconds": round(span, 2),
+            "observed_frames": len(obs),
+            "mean_detection_confidence": round(mean_conf, 4),
+            "quality_flags": flags,
+            "stable": len(obs) >= M.MIN_TRACK_OBSERVATIONS,
+            "jersey_number": JN.aggregate_reads(number_reads.get(t.track_id, [])) if enable_numbers else {
+                "value": None, "confidence": None, "status": "disabled", "reads": 0, "attempts": 0, "candidates": []},
+            "observations": obs_rows,
+        })
+
+    # ---------- metrics ----------
+    cov = M.coverage(summaries, duration)
+    total_obs_seconds = len(points_all) * interval
+    hm_all = M.accumulate_heatmap(points_all, interval, total_obs_seconds)
+    heatmap_urls = []
+    bg = best_bg[1] if best_bg else None
+    if hm_all is not None:
+        render_heatmap(hm_all, bg, out_dir / "heatmap_all.png")
+        heatmap_urls.append({"label": "All tracked appearances", "key": "all", "url": f"/api/v1/artifacts/{analysis_id}/heatmap_all.png"})
+    team_heatmaps = {}
+    if team and team.status == "resolved":
+        for name in ("team_a", "team_b"):
+            pts = points_team.get(name, [])
+            hm = M.accumulate_heatmap(pts, interval, len(pts) * interval)
+            if hm is not None:
+                render_heatmap(hm, bg, out_dir / f"heatmap_{name}.png")
+                heatmap_urls.append({"label": f"Kit group {name[-1].upper()}", "key": name, "url": f"/api/v1/artifacts/{analysis_id}/heatmap_{name}.png"})
+                team_heatmaps[name] = M.heatmap_to_list(hm)
+
+    stable_count = len(stable)
+    appearances_quality = "unavailable" if stable_count == 0 else ("good" if cov["usable_shot_seconds"] > 0 else "limited")
+    team_activity = None
+    if team and team.status == "resolved":
+        team_activity = {
+            name: {
+                "tracked_appearances": sum(1 for r in track_rows if r["stable"] and r["team_cluster"] == name),
+                "observed_track_seconds": round(observed_seconds_team.get(name, 0.0), 2),
+                "screen_zone_shares": M.zone_shares(points_team.get(name, [])),
+            }
+            for name in ("team_a", "team_b", "unresolved")
+        }
+
+    if enable_numbers:
+        number_groups, unlinked_numbers = JN.link_numbers(track_rows)
+        stable_rows = [r for r in track_rows if r["stable"]]
+        with_number = sum(1 for r in stable_rows if r["jersey_number"]["status"] == "read")
+        too_small = sum(1 for r in stable_rows if r["jersey_number"]["status"] == "too_small")
+        jersey_metric = {
+            "value": {
+                "groups": number_groups,
+                "unlinked_track_ids": unlinked_numbers,
+                "tracks_with_number": with_number,
+                "stable_tracks": len(stable_rows),
+                "too_small_tracks": too_small,
+            } if with_number else None,
+            "quality": "limited" if with_number else "unavailable",
+            "status": "experimental" if with_number else ("too_small" if too_small and too_small >= 0.5 * max(1, len(stable_rows)) else "no_numbers_read"),
+            "reader": f"{JN.READER_NAME} {JN.READER_VERSION}",
+            "definition": "Shirt numbers read only where several frames of a track agree. Tracks with the same kit group and number are linked across shots. A number is not a name or an identity. Experimental: not evaluated on real footage.",
+        }
+    else:
+        too_small = 0
+        jersey_metric = {"value": None, "quality": "unavailable", "status": "disabled", "reader": None,
+                         "definition": "Shirt-number reading was switched off for this analysis."}
+
+    metric_block = {
+        "tracked_appearances": {
+            "value": stable_count if stable_count else None,
+            "quality": appearances_quality,
+            "short_tracks_excluded": len(tracks) - stable_count,
+            "definition": "Distinct shot-local tracks observed in at least 3 sampled frames. Not the number of real players.",
+        },
+        "usable_footage_coverage": {
+            "value": cov["coverage_ratio"],
+            "quality": M.coverage_quality(cov["coverage_ratio"]),
+            "definition": "Seconds in wide, good-quality shots with at least two stable tracks, divided by clip duration.",
+        },
+        "usable_wide_shot_seconds": {
+            "value": cov["wide_shot_seconds"] if cov["wide_shot_seconds"] > 0 else None,
+            "quality": "good" if cov["wide_shot_seconds"] >= 10 else ("limited" if cov["wide_shot_seconds"] > 0 else "unavailable"),
+            "definition": "Total duration of shots where most of the frame is pitch (wide camera views).",
+        },
+        "screen_space_activity": {
+            "value": M.heatmap_to_list(hm_all),
+            "grid": list(M.HEATMAP_GRID),
+            "quality": "unavailable" if hm_all is None else ("good" if total_obs_seconds >= 20 else "limited"),
+            "zone_shares": M.zone_shares(points_all),
+            "definition": "Footpoint density on screen, normalised by observed time (average tracked players per cell). Screen-space, not pitch-space.",
+        },
+        "pitch_space_activity": {
+            "value": None if not pitch_points else [list(p) for p in pitch_points],
+            "quality": "unavailable" if not pitch_points else "limited",
+            "status": "no_validated_calibration" if not pitch_points else "calibrated_shots_only",
+            "definition": "Footpoints projected to metres on a 105 x 68 m pitch, only for shots with a validated homography.",
+        },
+        "team_activity": {
+            "value": team_activity,
+            "quality": "unavailable" if team_activity is None else "limited",
+            "status": "disabled" if team is None else team.status,
+            "reason": None if team is None else team.reason,
+            "separation": None if team is None else team.separation,
+            "cluster_colors_hex": None if team is None else {k: "#%02x%02x%02x" % (c[2], c[1], c[0]) for k, c in team.cluster_colors_bgr.items()},
+            "heatmaps": team_heatmaps or None,
+            "definition": "Tracked appearances split by kit-colour group. Groups are colour clusters, not named teams.",
+        },
+        "jersey_numbers": jersey_metric,
+        "possession_percentage": M.unsupported(),
+        "pass_count": M.unsupported(),
+        "distance_covered_m": M.unsupported("requires_validated_calibration_and_motion_compensation"),
+        "top_speed_kmh": M.unsupported("requires_validated_calibration_and_motion_compensation"),
+        "player_ratings": M.unsupported("out_of_scope"),
+    }
+
+    limitations = list(STANDARD_LIMITATIONS)
+    if cov["coverage_ratio"] is not None:
+        limitations.append(f"Only {cov['coverage_ratio'] * 100:.0f}% of the clip duration met the usable-footage criteria.")
+    unusable = [r["shot_id"] for r in shot_rows if r["quality"] == "unusable"]
+    if unusable:
+        limitations.append(f"{len(unusable)} shot(s) were close-ups or non-pitch views and were excluded from spatial metrics.")
+    if team is not None and team.status != "resolved":
+        limitations.append(f"Kit-colour grouping unresolved: {team.reason}")
+    if info.variable_frame_rate:
+        limitations.append("Variable frame rate detected; timestamps come from presentation timestamps.")
+    if enable_numbers:
+        limitations.append(
+            "Shirt numbers come from an experimental OpenCV digit reader that has not been evaluated on real footage; "
+            "numbers are shown only when several frames agree, and are never mapped to names."
+        )
+        if too_small:
+            limitations.append(f"{too_small} stable track(s) were too small on screen for their shirt number to be read.")
+    if detector_kind == "pitch_blob":
+        limitations.append("The default detector is a classical colour-segmentation method; players merging in crowds may be counted as one box.")
+
+    status = "completed" if (cov["coverage_ratio"] or 0) >= 0.8 and not unusable and (team is None or team.status == "resolved") else "completed_with_limitations"
+    results = {
+        "schema_version": SCHEMA_VERSION,
+        "pipeline_version": PIPELINE_VERSION,
+        "analysis_id": analysis_id,
+        "video_id": video["id"],
+        "source": {
+            "type": "uploaded_file",
+            "filename": video["original_filename"],
+            "duration_seconds": round(duration, 3),
+            "width": info.width,
+            "height": info.height,
+            "fps": round(info.fps, 3),
+            "video_codec": info.video_codec,
+            "probe": info.probe,
+        },
+        "analysis": {
+            "status": status,
+            "sample_fps": sample_fps,
+            "detector_confidence": conf_threshold,
+            "model_name": detector.name,
+            "model_version": detector.version,
+            "tracker": "sportiq-bytetrack-style 0.1.0 (shot-local, cv2.KalmanFilter + Hungarian)",
+            "jersey_number_reader": f"{JN.READER_NAME} {JN.READER_VERSION}" if enable_numbers else None,
+            "analysis_width": settings.analysis_width,
+            "sampled_frames": sampled,
+            "raw_detections": raw_detection_count,
+            "processing_seconds": round(time.perf_counter() - t0, 2),
+            "started_at": started_at,
+            "completed_at": _iso(),
+        },
+        "coverage": cov,
+        "shots": shot_rows,
+        "tracks": track_rows,
+        "metrics": metric_block,
+        "limitations": limitations,
+        "artifacts": {
+            "annotated_preview_url": f"/api/v1/artifacts/{analysis_id}/{writer.path.name}" if writer and writer.path else None,
+            "annotated_preview_codec": writer.codec if writer else None,
+            "source_video_url": f"/api/v1/videos/{video['id']}/stream",
+            "heatmap_urls": heatmap_urls,
+            "observations_csv_url": f"/api/v1/artifacts/{analysis_id}/observations.csv",
+            "results_json_url": f"/api/v1/artifacts/{analysis_id}/results.json",
+        },
+    }
+    _write_csv(out_dir / "observations.csv", track_rows)
+
+    results["artifacts"]["broadcast_video_url"] = None
+    results["artifacts"]["tactical_snapshot_url"] = None
+    results["broadcast"] = {"status": "disabled"}
+    if enable_broadcast:
+        repo.update_progress(analysis_id, "rendering", "Rendering the broadcast view.", 94)
+        try:
+            out = BC.render_broadcast(
+                path, out_dir, results, team.cluster_colors_bgr if team and team.status == "resolved" else None,
+                cameras, frame_size, info.fps, is_demo=is_demo_video, check_cancel=check_cancel,
+            )
+            if out["path"] is not None:
+                results["artifacts"]["broadcast_video_url"] = f"/api/v1/artifacts/{analysis_id}/{out['path'].name}"
+            if out["snapshot"]:
+                results["artifacts"]["tactical_snapshot_url"] = f"/api/v1/artifacts/{analysis_id}/tactical_snapshot.png"
+            results["broadcast"] = {
+                "status": "rendered" if out["path"] is not None else "writer_unavailable",
+                "renderer": out["renderer"], "codec": out["codec"], "fps": out["fps"], "size": out["size"],
+                "snapshot": out["snapshot"], "mini_map": "calibrated_shots_only" if any(
+                    any(h is not None for h in c.H) for c in cameras.values()) else "no_calibrated_shots",
+            }
+        except AnalysisCancelled:
+            raise
+        except Exception as exc:  # rendering is optional; never fail the analysis for it
+            results["broadcast"] = {"status": "failed", "reason": type(exc).__name__}
+    results["analysis"]["processing_seconds"] = round(time.perf_counter() - t0, 2)
+    return results
+
+
+def _propagate_calibration(H_cal, samples, t_cal, inv_scale, interval):
+    """Pitch <- source-pixel homography for every sampled frame of a shot.
+
+    H_cal maps the source frame at t_cal to the pitch. Camera motion maps every
+    sampled frame back to the shot's reference frame (analysis pixels). Frames
+    on the far side of a lost motion estimate are left unprojected.
+    """
+    times = np.array([x[0] for x in samples])
+    c = int(np.argmin(np.abs(times - t_cal)))
+    if abs(times[c] - t_cal) > interval + 1e-6:
+        return {}
+    S = np.diag([inv_scale, inv_scale, 1.0])
+    S_inv = np.diag([1.0 / inv_scale, 1.0 / inv_scale, 1.0])
+    Hr_c_inv = np.linalg.inv(samples[c][1])
+    out = {}
+    for j, (ts, Hr, *_rest) in enumerate(samples):
+        lo, hi = (c + 1, j) if j > c else (j + 1, c)
+        if any(samples[k][2] == "lost" for k in range(lo, hi + 1)) and j != c:
+            continue
+        Hj = H_cal @ S @ Hr_c_inv @ Hr @ S_inv
+        out[ts] = Hj / Hj[2, 2]
+    return out
+
+
+def _write_csv(path: Path, track_rows: list[dict]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["track_id", "shot_id", "team_cluster", "jersey_number", "timestamp_seconds", "x1", "y1", "x2", "y2",
+                    "foot_x", "foot_y", "pitch_x_m", "pitch_y_m", "confidence"])
+        for t in track_rows:
+            number = (t.get("jersey_number") or {}).get("value")
+            for o in t["observations"]:
+                px, py = (o["pitch_xy_m"] or [None, None])
+                w.writerow([t["track_id"], t["shot_id"], t["team_cluster"], number, o["timestamp_seconds"], *o["bbox_xyxy"],
+                            *o["footpoint_image_xy"], px, py, o["confidence"]])
