@@ -2,23 +2,23 @@
   "dataset": "SportIQ synthetic clip v2.0 (OpenCV-rendered, 40 s, 1280x720, 25 fps, 6 cuts, two 11-player teams + referee on a panning wide camera, 8 numbered players per closer shot)",
   "warning": "Synthetic data only. Not evidence of real-world broadcast accuracy.",
   "pipeline_version": "0.1.0",
-  "detector": "opencv-pitch-blob 0.1.0",
+  "detector": "opencv-pitch-blob 0.3.0",
   "sample_fps": 5.0,
   "detection": {
     "iou_threshold": 0.5,
-    "precision": 0.9864,
-    "recall": 0.9771,
-    "f1": 0.9817,
-    "tp": 2603,
-    "fp": 36,
-    "fn": 61
+    "precision": 0.9841,
+    "recall": 0.9733,
+    "f1": 0.9787,
+    "tp": 2593,
+    "fp": 42,
+    "fn": 71
   },
   "tracking": {
-    "mota": 0.9553,
-    "idf1": 0.9376,
-    "id_switches": 22,
+    "mota": 0.9542,
+    "idf1": 0.9685,
+    "id_switches": 9,
     "gt_identities": 60,
-    "predicted_tracks": 94,
+    "predicted_tracks": 81,
     "mostly_tracked": 58,
     "mostly_lost": 0
   },
@@ -46,13 +46,13 @@
   },
   "team_colour": {
     "status": "resolved",
-    "tracks_assigned": 66,
+    "tracks_assigned": 56,
     "accuracy_on_assigned": 1.0,
-    "abstained_tracks": 11,
-    "abstention_rate": 0.1429
+    "abstained_tracks": 7,
+    "abstention_rate": 0.1111
   },
   "jersey_numbers": {
-    "reader": "sportiq-opencv-digit-knn 0.1.0",
+    "reader": "sportiq-opencv-digit-knn 0.2.0",
     "note": "Demo digits use an OpenCV Hershey font, the same family the reader is trained on, so this flatters the reader.",
     "tracks_with_number": 14,
     "precision": 1.0,
@@ -67,10 +67,10 @@
     "note": "Calibration landmarks come from the generator, so this measures camera tracking and footpoint error, not a person's clicking accuracy.",
     "calibrated_shots": 4,
     "lost_camera_frames": 0,
-    "matched_observations_projected": 2603,
-    "median_error_m": 0.68,
-    "p90_error_m": 1.594,
-    "max_error_m": 2.53
+    "matched_observations_projected": 2593,
+    "median_error_m": 0.26,
+    "p90_error_m": 1.58,
+    "max_error_m": 1.72
   },
   "broadcast_render": {
     "status": "rendered",
@@ -90,9 +90,9 @@
     "coverage_ratio": 0.825
   },
   "runtime": {
-    "seconds": 45.55,
+    "seconds": 103.68,
     "source_seconds": 40.0,
-    "seconds_per_source_minute": 68.33,
+    "seconds_per_source_minute": 155.53,
     "includes": "analysis + broadcast-view rendering (VP8 encoding dominates the render)",
     "machine": "Intel64 Family 6 Model 197 Stepping 2, GenuineIntel \u00b7 Windows 11 \u00b7 Python 3.12.10"
   }

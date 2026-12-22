@@ -48,6 +48,7 @@ class AnalysisConfig(BaseModel):
     detector: Literal["pitch_blob", "hog", "onnx"] | None = None
     enable_team_clustering: bool = True
     enable_jersey_numbers: bool = True
+    enable_track_rejoin: bool = True  # rejoin lost tracks within a shot (Amendment 8); off only for comparisons
     enable_pitch_calibration: bool = False
     pitch_calibrations: dict[str, PitchPoints] | None = None
     pitch_calibrations_by_time: list[TimedPitchPoints] | None = Field(None, max_length=50)

@@ -9,6 +9,7 @@ import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
 import { BroadcastView } from "./BroadcastView";
 import { PitchCalibrator } from "./PitchCalibrator";
 import { SquadPanel } from "./SquadPanel";
+import { peakFromResults } from "@/lib/tracks";
 import { emptySquads, kitLabel, lookupName, normaliseSquads, storageKey as squadKey, type KitKey, type Squads } from "@/lib/squad";
 
 const SHOT_TYPE_LABEL: Record<string, string> = {
@@ -65,13 +66,23 @@ export function Dashboard({ results }: { results: Results }) {
     document.getElementById("player")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
+  const peak = useMemo(() => peakFromResults(m.peak_visible_tracks, results.tracks), [m.peak_visible_tracks, results.tracks]);
+  const segmentsTip =
+    "A track segment is one unbroken stretch in which SportIQ followed one person. The same player starts a new segment after every camera cut, and when hidden for more than about 1.6 seconds, so segments are not players.";
+
   const stableTracks = useMemo(
     () => results.tracks.filter((t) => t.stable).sort((a, b) => b.observed_frames - a.observed_frames),
     [results.tracks],
   );
 
+  async function deleteAnalysis() {
+    if (!confirm("Delete this analysis and its generated files? The uploaded video and any other analyses of it stay. This cannot be undone.")) return;
+    await api.deleteAnalysis(results.analysis_id);
+    router.push("/analyse");
+  }
+
   async function deleteAll() {
-    if (!confirm("Delete the uploaded video, this analysis and all generated files? This cannot be undone.")) return;
+    if (!confirm("Delete the uploaded video, every analysis of it and all generated files? This cannot be undone.")) return;
     await api.deleteVideo(results.video_id);
     router.push("/analyse");
   }
@@ -94,7 +105,8 @@ export function Dashboard({ results }: { results: Results }) {
           <a href={apiUrl(results.artifacts.results_json_url) ?? "#"} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-lime">Export JSON</a>
           <a href={apiUrl(results.artifacts.observations_csv_url) ?? "#"} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-lime">Export CSV</a>
           <button type="button" onClick={() => window.print()} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-lime">Print / PDF report</button>
-          <button type="button" onClick={deleteAll} className="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-danger hover:text-danger">Delete</button>
+          <button type="button" onClick={deleteAnalysis} className="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-danger hover:text-danger">Delete analysis</button>
+          <button type="button" onClick={deleteAll} className="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-danger hover:text-danger">Delete video</button>
         </div>
       </header>
 
@@ -120,11 +132,11 @@ export function Dashboard({ results }: { results: Results }) {
           sub={`${fmtSeconds(results.coverage.usable_shot_seconds)} usable`}
         />
         <Stat
-          label="Tracked appearances"
-          value={m.tracked_appearances.value == null ? "Not available" : String(m.tracked_appearances.value)}
-          quality={m.tracked_appearances.quality}
-          tip={m.tracked_appearances.definition as string}
-          sub={`${m.tracked_appearances.short_tracks_excluded as number} short tracks excluded`}
+          label="Most on screen at once"
+          value={peak ? String(peak.value) : "Not available"}
+          quality={peak ? "good" : "unavailable"}
+          tip={`Most people tracked in a single analysed frame: players, referees and any false detections. Broadcast cameras rarely show the whole pitch, so this is usually below 22. ${segmentsTip}`}
+          sub={peak ? `at ${fmtSeconds(peak.atSeconds)} · ${m.tracked_appearances.value ?? 0} track segments in all` : undefined}
         />
         <Stat
           label="Usable wide-shot duration"
@@ -143,7 +155,7 @@ export function Dashboard({ results }: { results: Results }) {
           </SectionTitle>
           <AnnotatedPlayer results={results} seek={seek} onTime={setTime} highlight={highlight} />
           <div className="mt-5">
-            <ShotTimeline shots={results.shots} duration={results.source.duration_seconds} time={time} onSeek={(t) => goTo(t)} />
+            <ShotTimeline shots={results.shots} duration={results.source.duration_seconds} time={time} onSeek={(t) => goTo(t)} peakByShot={peak?.byShot ?? {}} />
           </div>
         </Card>
 
@@ -205,7 +217,13 @@ export function Dashboard({ results }: { results: Results }) {
       )}
 
       <Card>
-        <SectionTitle aside={<span className="text-xs text-muted">{stableTracks.length} stable tracks</span>}>Player appearances (shot-local tracks)</SectionTitle>
+        <SectionTitle aside={<span className="flex items-center gap-2 text-xs text-muted">{stableTracks.length} segments<InfoTip text={segmentsTip} /></span>}>Track segments</SectionTitle>
+        {stableTracks.length > 0 && (
+          <p className="mb-3 text-sm text-muted">
+            Each card is one unbroken stretch of following one person, not one player. The same player gets a new segment after every camera cut.
+            {peak ? ` At most ${peak.value} were on screen at once (${fmtSeconds(peak.atSeconds)}).` : ""}
+          </p>
+        )}
         {stableTracks.length === 0 ? (
           <p className="text-sm text-muted">No stable tracks: no player was observed in at least 3 analysed frames of a usable shot.</p>
         ) : (
@@ -217,7 +235,7 @@ export function Dashboard({ results }: { results: Results }) {
             </ul>
             {stableTracks.length > 12 && (
               <button type="button" onClick={() => setShowAllTracks((v) => !v)} className="no-print mt-3 text-sm text-lime underline">
-                {showAllTracks ? "Show fewer" : `Show all ${stableTracks.length} tracks`}
+                {showAllTracks ? "Show fewer" : `Show all ${stableTracks.length} segments`}
               </button>
             )}
           </>
@@ -275,7 +293,7 @@ function Stat({ label, value, quality, tip, sub }: { label: string; value: strin
   );
 }
 
-function ShotTimeline({ shots, duration, time, onSeek }: { shots: Shot[]; duration: number; time: number; onSeek: (t: number) => void }) {
+function ShotTimeline({ shots, duration, time, onSeek, peakByShot }: { shots: Shot[]; duration: number; time: number; onSeek: (t: number) => void; peakByShot: Record<string, number> }) {
   const colour = (q: string) => (q === "good" ? "bg-good/70" : q === "limited" ? "bg-limited/70" : "bg-unavail/40");
   return (
     <div>
@@ -316,7 +334,7 @@ function ShotTimeline({ shots, duration, time, onSeek }: { shots: Shot[]; durati
               <span className="min-w-0 text-xs">
                 <span className="block font-medium">{s.shot_id} · {fmtSeconds(s.start_seconds)}–{fmtSeconds(s.end_seconds)}</span>
                 <span className="block text-muted">{SHOT_TYPE_LABEL[s.shot_type]}</span>
-                <span className="block text-muted">{s.stable_tracks} stable tracks{s.flags.length ? ` · ${s.flags.join(", ").replaceAll("_", " ")}` : ""}</span>
+                <span className="block text-muted">{s.stable_tracks} segments{(s.peak_visible_tracks ?? peakByShot[s.shot_id]) ? `, up to ${s.peak_visible_tracks ?? peakByShot[s.shot_id]} at once` : ""}{s.flags.length ? ` · ${s.flags.join(", ").replaceAll("_", " ")}` : ""}</span>
               </span>
             </button>
           </li>
@@ -447,6 +465,7 @@ function TrackCard({ track, palette, name, active, onSelect }: { track: Track; p
         <span className="mt-1 block text-muted">
           {track.observed_frames} frames · conf {track.mean_detection_confidence.toFixed(2)}
           {track.quality_flags.length ? ` · ${track.quality_flags.join(", ").replaceAll("_", " ")}` : ""}
+          {track.rejoins ? ` · picked up again after a gap${track.rejoins > 1 ? ` (${track.rejoins}×)` : ""}` : ""}
         </span>
       </button>
     </li>

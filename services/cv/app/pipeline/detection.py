@@ -65,15 +65,63 @@ def filter_detections(dets: list[Detection], min_confidence: float, min_area: fl
     return [d for d in dets if d.confidence >= min_confidence and d.area >= min_area]
 
 
+def playing_surface_mask(frame: np.ndarray, band_from: float = 0.6, hue_tol: int = 12) -> np.ndarray:
+    """Grass pixels that match the colour of the pitch itself, not every green thing in the frame.
+
+    The broad green mask also catches trees, hedges and grass banks behind the pitch; joined to the pitch
+    they put non-grass gaps (sky, branches) inside the pitch outline, which became false players. The
+    pitch is almost always what fills the bottom of a broadcast or raised-camera frame, so its median
+    colour there is the reference: keep green pixels within `hue_tol` of that hue and not much darker or
+    duller (trees and shadowed foliage are). Falls back to the broad mask when the bottom of the frame is
+    not mostly grass (e.g. a close-up).
+    """
+    grass = pitch_mask(frame)
+    h = frame.shape[0]
+    y0 = int(h * band_from)
+    band = grass[y0:] > 0
+    if band.size == 0 or band.mean() < 0.3:
+        return grass
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    h0, s0, v0 = np.median(hsv[y0:][band], axis=0)
+    hue = hsv[..., 0].astype(np.int16)
+    keep = (np.abs(hue - int(h0)) <= hue_tol) & (hsv[..., 1] >= 0.5 * s0) & (hsv[..., 2] >= 0.6 * v0) & (grass > 0)
+    return keep.astype(np.uint8) * 255
+
+
+def contrast_with_surroundings(lab: np.ndarray, box: tuple[int, int, int, int], grass: np.ndarray,
+                               distance: float = 25.0) -> float:
+    """Share of a box's pixels that clearly differ (Lab distance > `distance`) from the grass around it.
+
+    The reference is the median colour of grass pixels in a ring around the box, so mowing stripes and
+    worn patches are compared with the grass next to them rather than with the whole pitch.
+    """
+    x, y, bw, bh = box
+    h, w = grass.shape
+    m = max(bw, bh) // 2 + 2
+    X1, Y1, X2, Y2 = max(0, x - m), max(0, y - m), min(w, x + bw + m), min(h, y + bh + m)
+    ring = grass[Y1:Y2, X1:X2] > 0
+    ring[y - Y1:y - Y1 + bh, x - X1:x - X1 + bw] = False
+    if int(ring.sum()) < 8:
+        return 1.0  # no grass around it to compare with: do not reject on this test
+    ref = np.median(lab[Y1:Y2, X1:X2][ring], axis=0)
+    px = lab[y:y + bh, x:x + bw].reshape(-1, 3)
+    return float((np.linalg.norm(px - ref, axis=1) > distance).mean())
+
+
 class PitchBlobDetector:
     """Find player-shaped non-grass blobs inside the visible pitch area."""
 
     name = "opencv-pitch-blob"
-    version = "0.1.0"
+    # 0.2.0: pitch found from the playing surface's own colour (playing_surface_mask).
+    # 0.3.0: blobs that barely differ from the grass around them (mowing stripes, worn patches) are dropped.
+    version = "0.3.0"
 
-    def __init__(self, min_area_frac: float = 0.00012, max_area_frac: float = 0.02):
+    def __init__(self, min_area_frac: float = 0.00012, max_area_frac: float = 0.02, min_contrast: float = 0.08):
         self.min_area_frac = min_area_frac
         self.max_area_frac = max_area_frac
+        # Hand check on the NK Nafta clip (docs/EVALUATION.md): grass patches had <= 3% of pixels clearly
+        # unlike the surrounding grass; real players, including small and blurred ones, had >= 18%.
+        self.min_contrast = min_contrast
         self._k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         self._k_close = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 7))
 
@@ -92,7 +140,7 @@ class PitchBlobDetector:
 
     def predict(self, frame: np.ndarray) -> list[Detection]:
         h, w = frame.shape[:2]
-        grass = pitch_mask(frame)
+        grass = playing_surface_mask(frame)
         region = self.pitch_region(grass)
         if region is None:
             return []
@@ -107,6 +155,8 @@ class PitchBlobDetector:
         cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, self._k_close)
         n, _, stats, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
         area_total = float(h * w)
+        lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB).astype(np.float32)
+        any_grass = pitch_mask(frame)  # grass of any shade, as the reference around each blob
         dets: list[Detection] = []
         for i in range(1, n):
             x, y, bw, bh, area = stats[i]
@@ -118,6 +168,8 @@ class PitchBlobDetector:
             fill = area / float(bw * bh)
             if fill < 0.25:
                 continue
+            if contrast_with_surroundings(lab, (int(x), int(y), int(bw), int(bh)), any_grass) < self.min_contrast:
+                continue  # a lighter or darker patch of grass, not a person
             # Geometry-based score in [0,1]: upright, reasonably filled blobs score higher.
             aspect_score = float(np.exp(-((aspect - 2.2) ** 2) / 2.0))
             fill_score = min(1.0, fill / 0.6)

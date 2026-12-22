@@ -73,6 +73,27 @@ def test_aggregate_requires_agreement():
     assert JN.aggregate_reads([])["status"] == "not_attempted"
 
 
+def test_shape_below_a_clipped_number_is_not_read():
+    # A large shape cut off by the top edge sits right above the candidate: the real number is
+    # outside the crop, so the candidate is not trusted.
+    mask = np.zeros((72, 60), bool)
+    mask[0:26, 18:42] = True          # clipped print at the top edge
+    mask[30:64, 20:40] = True         # blob below it
+    mask[34:60, 25:35] = False
+    assert JN._digit_components(mask) is None
+    # Same blob with nothing clipped above it is still a candidate.
+    mask[0:26] = False
+    assert JN._digit_components(mask)
+
+
+def test_a_lone_one_is_never_reported():
+    # Arms, posts and seams read as "1" across many frames; agreement does not make it trustworthy.
+    r = JN.aggregate_reads([R(1)] * 8)
+    assert r["status"] == "unreadable" and r["value"] is None and r["reason"].startswith("lone_one")
+    assert JN.aggregate_reads([R(11)] * 4)["value"] == 11  # two digits are still fine
+    assert JN.aggregate_reads([R(10)] * 4)["value"] == 10
+
+
 def track(tid, shot, team, number, t0, t1, status="read"):
     return {
         "track_id": tid, "shot_id": shot, "team_cluster": team, "stable": True, "observed_duration_seconds": t1 - t0,

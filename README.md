@@ -109,10 +109,10 @@ Current results are in [docs/EVALUATION.md](docs/EVALUATION.md). They come from 
 
 ### Real-footage demo clips
 
-Three freely licensed real clips (a 2022 World Cup goal, Real Madrid–Juventus fan clips from 2013 and Real Madrid's Ronaldo tribute highlights) can be fetched from Wikimedia Commons and prepared with the same steps as the spot check:
+Three freely licensed real clips, each from a single match and at most 2 minutes long (a 2022 World Cup goal, 2 minutes of Real Madrid–Juventus fan clips from 2013, and NK Nafta 1903's own highlights of a 3–2 win over Kaposvári Rákóczi), can be fetched from Wikimedia Commons and prepared for the demo. Compilations and tributes are left out on purpose: they mix matches and kits, which confuses kit groups and squad lists.
 
 ```bash
-services/cv/.venv/Scripts/python scripts/fetch_demo_clips.py                               # about 170 MB into data/demo_clips/
+services/cv/.venv/Scripts/python scripts/fetch_demo_clips.py                               # about 220 MB of downloads into data/demo_clips/
 services/cv/.venv/Scripts/python scripts/fetch_demo_clips.py --analyse http://localhost:8000  # also upload + start analyses
 ```
 
@@ -129,7 +129,7 @@ Every file is checked against the SHA-1 that Commons publishes. The re-encoded v
 | POST | `/api/v1/demo` | Register the synthetic demo clip as a video |
 | POST | `/api/v1/analyses` | Queue an analysis `{video_id, config}` |
 | GET | `/api/v1/analyses?limit=&offset=` | Recent analyses, newest first, with file name and duration (home page list). Lists every stored analysis: the service is single-user with no accounts |
-| GET | `/api/v1/analyses/{id}` | Job status (stage, honest progress, message) |
+| GET / DELETE | `/api/v1/analyses/{id}` | Job status (stage, honest progress, message) / delete one finished analysis and its files, keeping the video (409 while queued or running) |
 | GET | `/api/v1/analyses/{id}/results` | Versioned result JSON (schema 1.0) |
 | POST | `/api/v1/analyses/{id}/cancel`, `/retry` | Cancel / re-run |
 | GET | `/api/v1/artifacts/{analysis_id}/{name}` | Heatmaps, thumbnails, annotated preview, CSV/JSON exports |

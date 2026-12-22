@@ -33,7 +33,7 @@ import numpy as np
 from .shot_detection import pitch_mask
 
 READER_NAME = "sportiq-opencv-digit-knn"
-READER_VERSION = "0.1.0"
+READER_VERSION = "0.2.0"  # 0.2.0: bold/condensed training glyphs; hole count must fit the digit
 
 MIN_TORSO_PX = 24  # crop height in analysis pixels below which numbers are not attempted
 MIN_DIGIT_PX = 10  # digit height in analysis pixels below which a glyph is not trusted
@@ -44,6 +44,10 @@ NONE_CLASS = 10
 K = 9
 MIN_DIGIT_CONFIDENCE = 0.6
 MAX_READS_PER_TRACK = 40
+# Enclosed holes each digit can have. A glyph whose holes contradict its class is not trusted: blurred
+# two-digit numbers merge into a solid blob that the classifier calls "8" but that has no two loops.
+# 4 is drawn open or closed. A 6, 8, 9 or 0 whose loops have filled in cannot be told from a blob.
+EXPECTED_HOLES = {0: {1}, 1: {0}, 2: {0}, 3: {0}, 4: {0, 1}, 5: {0}, 6: {1}, 7: {0}, 8: {2}, 9: {1}}
 
 _HOG = cv2.HOGDescriptor((GLYPH, GLYPH), (14, 14), (7, 7), (7, 7), 9)
 _FONTS = [
@@ -78,19 +82,35 @@ def normalise_glyph(mask: np.ndarray) -> np.ndarray | None:
     return np.where(out > 100, 255, 0).astype(np.uint8)
 
 
+def count_holes(mask: np.ndarray, min_area: float = 2.0) -> int:
+    """Number of enclosed background regions in a binary glyph."""
+    contours, hierarchy = cv2.findContours(np.pad(mask.astype(np.uint8), 2), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is None:
+        return 0
+    return sum(1 for i, c in enumerate(contours) if hierarchy[0][i][3] >= 0 and cv2.contourArea(c) >= min_area)
+
+
 def glyph_features(glyph: np.ndarray) -> np.ndarray:
     return _HOG.compute(glyph).reshape(-1).astype(np.float32)
 
 
 def _augment_render(text: str, rng: np.random.Generator) -> np.ndarray:
-    """Render text small, distort, upscale and binarise: mimics distant shirts."""
+    """Render text small, distort, upscale and binarise: mimics distant shirts.
+
+    Shirt numbers are bold, often condensed block type: on real clips their strokes measured 0.27-0.39
+    of the digit height, against at most ~0.17 for the Hershey fonts drawn thin (reader 0.1.0 read a
+    bold, narrow "3" as "1"). So strokes go up to ~0.29 of the height, widths are squeezed or
+    stretched, and some masks are dilated further.
+    """
     font = _FONTS[int(rng.integers(len(_FONTS)))] | (cv2.FONT_ITALIC if rng.random() < 0.15 else 0)
     target_h = float(rng.uniform(10, 30))
     (tw, th), _ = cv2.getTextSize(text, font, 1.0, 1)
     scale = target_h / max(th, 1)
-    thick = int(rng.integers(1, max(2, int(target_h / 6)) + 1))
-    canvas = np.zeros((int(target_h * 2.2) + 8, int(tw * scale * 1.4) + 16), np.uint8)
+    thick = int(rng.integers(1, max(2, int(target_h / 3.5)) + 1))
+    canvas = np.zeros((int(target_h * 2.2) + 8, int(tw * scale * 1.4) + 16 + 2 * thick), np.uint8)
     cv2.putText(canvas, text, (8, int(target_h * 1.6)), font, scale, 255, thick, cv2.LINE_AA)
+    squeeze = float(rng.uniform(0.7, 1.15))  # condensed to slightly wide lettering
+    canvas = cv2.resize(canvas, (max(8, int(canvas.shape[1] * squeeze)), canvas.shape[0]))
     h, w = canvas.shape
     m = cv2.getRotationMatrix2D((w / 2, h / 2), float(rng.uniform(-10, 10)), float(rng.uniform(0.9, 1.1)))
     m[0, 1] += float(rng.uniform(-0.15, 0.15))
@@ -101,11 +121,11 @@ def _augment_render(text: str, rng: np.random.Generator) -> np.ndarray:
     canvas = cv2.resize(canvas, None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC)
     mask = canvas > int(rng.integers(70, 170))
     r = rng.random()
-    k = np.ones((2, 2), np.uint8)
     if r < 0.2:
-        mask = cv2.erode(mask.astype(np.uint8), k).astype(bool)
-    elif r < 0.4:
-        mask = cv2.dilate(mask.astype(np.uint8), k).astype(bool)
+        mask = cv2.erode(mask.astype(np.uint8), np.ones((2, 2), np.uint8)).astype(bool)
+    elif r < 0.45:
+        k = int(rng.integers(2, 4))
+        mask = cv2.dilate(mask.astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
     return mask
 
 
@@ -195,10 +215,13 @@ def _digit_components(mask: np.ndarray) -> list[tuple[int, int, int, int, np.nda
     H, W = mask.shape
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
     cands = []
+    clipped_top = []  # digit-sized shapes cut off by the top of the crop
     for i in range(1, n):
         x, y, w, h, area = (int(v) for v in stats[i])
         if not (0.25 * H <= h <= 0.92 * H) or w < 2:
             continue
+        if y <= 0 and x > 0 and x + w < W:
+            clipped_top.append((x, w, area))
         if x <= 0 or y <= 0 or x + w >= W or y + h >= H:
             continue  # touches the crop edge: arm, collar, shorts or background
         aspect = h / float(w)
@@ -220,7 +243,15 @@ def _digit_components(mask: np.ndarray) -> list[tuple[int, int, int, int, np.nda
             partners.append(c)
     if len(partners) > 1:
         return None
-    return sorted([lead, *partners], key=lambda c: c[0])
+    chosen = sorted([lead, *partners], key=lambda c: c[0])
+    left, right = chosen[0][0], chosen[-1][0] + chosen[-1][2]
+    lead_area = int(lead[4].sum())
+    for x, w, area in clipped_top:
+        if area >= 0.5 * lead_area and min(right, x + w) > max(left, x):
+            # The print continues above the crop, so the shape below it is probably the lower part of
+            # the shirt or the shorts, not the number (reader 0.1.0 read a clipped "32" as "3").
+            return None
+    return chosen
 
 
 def read_number(frame: np.ndarray, bbox, classifier: DigitClassifier | None = None) -> NumberRead:
@@ -267,6 +298,8 @@ def read_number(frame: np.ndarray, bbox, classifier: DigitClassifier | None = No
         label, conf = clf.classify(glyph)
         if label == NONE_CLASS or conf < MIN_DIGIT_CONFIDENCE:
             return NumberRead("unreadable")
+        if count_holes(g) not in EXPECTED_HOLES[label]:
+            return NumberRead("unreadable")  # shape contradicts the digit (e.g. a solid blob read as 8)
         digits.append(label)
         confs.append(conf)
     if len(digits) == 2 and digits[0] == 0:
@@ -283,6 +316,12 @@ def read_number(frame: np.ndarray, bbox, classifier: DigitClassifier | None = No
 # "Real footage spot check"): all 5 wrong reads there had exactly 3 agreeing
 # frames, and only 1 of 8 correct reads did. Small sample: a pointer, not proof.
 MIN_AGREEING_READS = 4
+
+# A lone "1" is one vertical stroke, and so are arms, goalposts, shirt seams and the edge of a
+# torso crop. In a hand check after detector 0.2.0 (docs/EVALUATION.md), 5 of 7 wrong numbers on
+# three real clips were a lone 1, each with 4-8 agreeing frames, so agreement cannot rescue it.
+# It is reported as unreadable; the cost is that a goalkeeper wearing 1 is never numbered.
+UNREPORTABLE_NUMBERS = frozenset({1})
 
 
 def aggregate_reads(reads: list[NumberRead], min_reads: int = MIN_AGREEING_READS, min_share: float = 0.6) -> dict:
@@ -302,6 +341,8 @@ def aggregate_reads(reads: list[NumberRead], min_reads: int = MIN_AGREEING_READS
         weight[r.value] += r.confidence or 0.0
     winner = max(weight, key=lambda v: (weight[v], counts[v]))
     share = weight[winner] / sum(weight.values())
+    if winner in UNREPORTABLE_NUMBERS:
+        return {**base, "status": "unreadable", "reason": "lone_one_indistinguishable_from_strokes"}
     if counts[winner] >= min_reads and share >= min_share:
         mean_conf = float(np.mean([r.confidence for r in ok if r.value == winner]))
         return {**base, "status": "read", "value": int(winner), "confidence": round(share * mean_conf, 3)}

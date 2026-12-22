@@ -30,6 +30,11 @@ class AnalysisCancelled(Exception):
     pass
 
 
+# Torso colours are medians in OpenCV's 8-bit Lab. Rival kits are normally far further apart than this;
+# the same shirt under changing light and blur stays within it.
+REJOIN_MAX_KIT_DISTANCE = 30.0
+
+
 STANDARD_LIMITATIONS = [
     "Track IDs are local to camera shots and do not identify real players.",
     "Highlights are an incomplete sample of a match; nothing here is a full-match statistic.",
@@ -57,6 +62,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     enable_team = bool(cfg.get("enable_team_clustering", True))
     enable_pitch = bool(cfg.get("enable_pitch_calibration", False))
     enable_numbers = bool(cfg.get("enable_jersey_numbers", True))
+    enable_rejoin = bool(cfg.get("enable_track_rejoin", True))
     enable_broadcast = bool(cfg.get("enable_broadcast_render", True))
     is_demo_video = str(video["original_filename"]).startswith("sportiq_synthetic_demo")
     # The "demo_generator" label is only honoured for the registered demo clip.
@@ -80,6 +86,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             low_threshold=conf_threshold,
             high_threshold=min(0.9, conf_threshold + 0.2),
             new_track_threshold=min(0.9, conf_threshold + 0.2),
+            rejoin_enabled=enable_rejoin,
         )
     )
     features: dict[str, list[np.ndarray]] = defaultdict(list)
@@ -121,7 +128,20 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         if motion is not None:
             step = motion.update(f.image, [d.bbox_xyxy for d in dets])
             cam_samples[shot.shot_id].append((f.timestamp_seconds, step.H_ref_from_cur, step.status, step.inliers))
-        updated = tracker.update(dets, f.timestamp_seconds, f.index)
+        # A lost track may only be rejoined by a detection whose kit colour matches what that track wore.
+        det_colour: dict[int, np.ndarray | None] = {}
+
+        def same_kit(track, det, image=f.image) -> bool:
+            seen = features.get(track.track_id)
+            if not seen:
+                return True
+            key = id(det)
+            if key not in det_colour:
+                det_colour[key] = torso_feature(image, det.bbox_xyxy)
+            c = det_colour[key]
+            return c is None or float(np.linalg.norm(np.median(np.stack(seen), axis=0) - c)) <= REJOIN_MAX_KIT_DISTANCE
+
+        updated = tracker.update(dets, f.timestamp_seconds, f.index, compatible=same_kit if enable_team else None)
 
         boxes = []
         for t in updated:
@@ -160,6 +180,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     stable_by_shot: dict[str, int] = defaultdict(int)
     for t in stable:
         stable_by_shot[t.shot_id] += 1
+    peak = M.peak_visible(stable)
 
     calibrations_cfg = cfg.get("pitch_calibrations") or {}
     timed_calibrations = sorted(cfg.get("pitch_calibrations_by_time") or [], key=lambda c: c.get("t", 0.0))
@@ -220,6 +241,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "mean_pitch_green_ratio": round(s.mean_green_ratio, 4),
             "cut_score": s.cut_score,
             "stable_tracks": stable_by_shot[s.shot_id],
+            "peak_visible_tracks": peak["by_shot"].get(s.shot_id),
             "thumbnail": f"/api/v1/artifacts/{analysis_id}/{thumb_name}" if s.shot_id in shot_frames else None,
             "pitch_calibration": calib,
         })
@@ -296,6 +318,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "observed_frames": len(obs),
             "mean_detection_confidence": round(mean_conf, 4),
             "quality_flags": flags,
+            "rejoins": t.rejoins,
             "stable": len(obs) >= M.MIN_TRACK_OBSERVATIONS,
             "jersey_number": JN.aggregate_reads(number_reads.get(t.track_id, [])) if enable_numbers else {
                 "value": None, "confidence": None, "status": "disabled", "reads": 0, "attempts": 0, "candidates": []},
@@ -362,7 +385,21 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "value": stable_count if stable_count else None,
             "quality": appearances_quality,
             "short_tracks_excluded": len(tracks) - stable_count,
-            "definition": "Distinct shot-local tracks observed in at least 3 sampled frames. Not the number of real players.",
+            "definition": (
+                "Track segments: unbroken stretches in which one person was followed, observed in at least 3 sampled frames. "
+                "Not the number of players: the same player starts a new segment after every camera cut, and when lost "
+                "for more than about 1.6 seconds."
+            ),
+        },
+        "peak_visible_tracks": {
+            "value": peak["value"],
+            "quality": "good" if peak["value"] else "unavailable",
+            "at_seconds": peak["at_seconds"],
+            "shot_id": peak["shot_id"],
+            "definition": (
+                "Most track segments seen in a single analysed frame: players, referees and any false detections the camera showed "
+                "at once. Broadcast cameras rarely show the whole pitch, so this is usually below 22."
+            ),
         },
         "usable_footage_coverage": {
             "value": cov["coverage_ratio"],
@@ -408,7 +445,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     }
 
     limitations = list(STANDARD_LIMITATIONS)
-    if cov["coverage_ratio"] is not None:
+    if cov["coverage_ratio"] is not None and cov["coverage_ratio"] < 0.95:
         limitations.append(f"Only {cov['coverage_ratio'] * 100:.0f}% of the clip duration met the usable-footage criteria.")
     unusable = [r["shot_id"] for r in shot_rows if r["quality"] == "unusable"]
     if unusable:
@@ -422,7 +459,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     if enable_numbers:
         limitations.append(
             "Shirt numbers come from an experimental OpenCV digit reader that has not been evaluated on real footage; "
-            "numbers are shown only when several frames agree, and are never mapped to names."
+            "numbers are shown only when several frames agree. Names are never inferred; they appear only from a squad list "
+            "the user enters in their browser."
         )
         if too_small:
             limitations.append(f"{too_small} stable track(s) were too small on screen for their shirt number to be read.")
@@ -451,7 +489,9 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "detector_confidence": conf_threshold,
             "model_name": detector.name,
             "model_version": detector.version,
-            "tracker": "sportiq-bytetrack-style 0.1.0 (shot-local, cv2.KalmanFilter + Hungarian)",
+            "tracker": "sportiq-bytetrack-style 0.2.0 (shot-local, cv2.KalmanFilter + Hungarian, rejoin within shot)",
+            "track_rejoin": enable_rejoin,
+            "track_rejoins": tracker.rejoin_count,
             "jersey_number_reader": f"{JN.READER_NAME} {JN.READER_VERSION}" if enable_numbers else None,
             "analysis_width": settings.analysis_width,
             "sampled_frames": sampled,

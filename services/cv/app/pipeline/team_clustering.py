@@ -18,6 +18,12 @@ from .shot_detection import pitch_mask
 MIN_FEATURES_PER_TRACK = 3
 MIN_TRACKS_TO_CLUSTER = 6
 
+# OpenCV's 8-bit Lab stretches L* (0-100) to 0-255 but keeps a*/b* at about one unit per CIE unit, so
+# unweighted distances counted lightness ~2.5 times too much. Lightness is also what shadow, blur and
+# player size change most, so it blurred the kit groups (NK Nafta clip, docs/EVALUATION.md). Distances
+# for grouping are taken in CIE proportions; stored centres stay in OpenCV units.
+LAB_WEIGHTS = np.array([100.0 / 255.0, 1.0, 1.0], dtype=np.float32)
+
 
 def torso_crop(frame: np.ndarray, bbox) -> np.ndarray | None:
     x1, y1, x2, y2 = (int(round(v)) for v in bbox)
@@ -34,18 +40,48 @@ def torso_crop(frame: np.ndarray, bbox) -> np.ndarray | None:
     return frame[ty1:ty2, tx1:tx2]
 
 
+# Torso pixels closer than this (8-bit Lab) to the grass around the player are treated as grass.
+GRASS_DISTANCE = 20.0
+
+
+def _surrounding_grass(frame: np.ndarray, bbox) -> np.ndarray | None:
+    """Median Lab colour of the grass in a ring around a player box, or None if too little is visible."""
+    x1, y1, x2, y2 = (int(round(v)) for v in bbox)
+    h, w = frame.shape[:2]
+    m = max(x2 - x1, y2 - y1) // 2 + 2
+    X1, Y1, X2, Y2 = max(0, x1 - m), max(0, y1 - m), min(w, x2 + m), min(h, y2 + m)
+    region = frame[Y1:Y2, X1:X2]
+    if region.size == 0:
+        return None
+    ring = pitch_mask(region) > 0
+    ring[max(0, y1 - Y1):max(0, y2 - Y1), max(0, x1 - X1):max(0, x2 - X1)] = False
+    if int(ring.sum()) < 8:
+        return None
+    return np.median(cv2.cvtColor(region, cv2.COLOR_BGR2LAB).astype(np.float32)[ring], axis=0)
+
+
 def torso_feature(frame: np.ndarray, bbox) -> np.ndarray | None:
-    """Median Lab colour of torso pixels that are neither grass nor near-black."""
+    """Median Lab colour of torso pixels that are neither grass nor near-black.
+
+    "Grass" means close in colour to the grass right around the player. Treating every green pixel as
+    grass erased green kits: on the NK Nafta clip the green team's colour became whatever was left
+    (skin, shadow, numbers) and mixed with the blue team's (docs/EVALUATION.md). If no grass is visible
+    around the box, the broad green mask is used as before.
+    """
     crop = torso_crop(frame, bbox)
     if crop is None:
         return None
-    grass = pitch_mask(crop)
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    keep = (grass == 0) & (hsv[..., 2] > 35)
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32)
+    ref = _surrounding_grass(frame, bbox)
+    if ref is None:
+        grass = pitch_mask(crop) > 0
+    else:
+        grass = np.linalg.norm(lab - ref, axis=2) <= GRASS_DISTANCE
+    keep = (~grass) & (hsv[..., 2] > 35)
     if int(keep.sum()) < 4:
         return None
-    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3)[keep.reshape(-1)]
-    return np.median(lab.astype(np.float32), axis=0)
+    return np.median(lab.reshape(-1, 3)[keep.reshape(-1)], axis=0)
 
 
 @dataclass
@@ -83,7 +119,7 @@ def cluster_teams(
             f"Only {len(ids)} tracks had enough clear torso crops (need {MIN_TRACKS_TO_CLUSTER}).",
             {tid: ("unresolved", 0.0) for tid in track_features},
         )
-    X = np.stack(feats).astype(np.float32)
+    X = np.stack(feats).astype(np.float32) * LAB_WEIGHTS
     criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.5)
     cv2.setRNGSeed(7)  # reproducible
     _, labels, centres = cv2.kmeans(X, 2, None, criteria, 8, cv2.KMEANS_PP_CENTERS)
@@ -113,10 +149,11 @@ def cluster_teams(
             assignments[tid] = ("unresolved", round(conf, 3))
         else:
             assignments[tid] = (names[int(np.argmin(d[i]))], round(conf, 3))
-    colours = {names[k]: _lab_to_bgr(centres[k]) for k in range(2)}
+    centres_lab = centres / LAB_WEIGHTS
+    colours = {names[k]: _lab_to_bgr(centres_lab[k]) for k in range(2)}
     return TeamResult(
         "resolved", "Two kit-colour groups were clearly separated.", assignments, colours, round(separation, 3),
-        centres_lab={names[k]: centres[k].copy() for k in range(2)},
+        centres_lab={names[k]: centres_lab[k].copy() for k in range(2)},
     )
 
 
@@ -149,6 +186,8 @@ def cluster_teams_by_shot(
             {tid: ("unresolved", 0.0) for tid in all_tids}, method="per_shot", shots=shots,
         )
     def align(c: dict[str, np.ndarray], ref: dict[str, np.ndarray]) -> dict[str, str] | None:
+        c = {k: v * LAB_WEIGHTS for k, v in c.items()}
+        ref = {k: v * LAB_WEIGHTS for k, v in ref.items()}
         keep = np.linalg.norm(c["team_a"] - ref["team_a"]) + np.linalg.norm(c["team_b"] - ref["team_b"])
         swap = np.linalg.norm(c["team_a"] - ref["team_b"]) + np.linalg.norm(c["team_b"] - ref["team_a"])
         best, other = (keep, swap) if keep <= swap else (swap, keep)
