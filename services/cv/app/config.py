@@ -57,6 +57,7 @@ class Settings:
     analysis_width: int = 1280
     keep_original_hours: int = 24
     keep_results_days: int = 7
+    purge_interval_minutes: int = 10
     embedded_worker: bool = True
     youtube_api_key: str | None = field(default=None, repr=False)
     cors_origins: tuple[str, ...] = ("http://localhost:3000", "http://127.0.0.1:3000")
@@ -96,6 +97,7 @@ def load_settings() -> Settings:
         analysis_width=_env_int("SPORTIQ_ANALYSIS_WIDTH", 1280, 160, 3840),
         keep_original_hours=_env_int("SPORTIQ_KEEP_ORIGINAL_HOURS", 24, 0, 24 * 365),
         keep_results_days=_env_int("SPORTIQ_KEEP_RESULTS_DAYS", 7, 0, 365),
+        purge_interval_minutes=_env_int("SPORTIQ_PURGE_INTERVAL_MINUTES", 10, 1, 24 * 60),
         embedded_worker=_env_bool("SPORTIQ_EMBEDDED_WORKER", True),
         youtube_api_key=os.environ.get("YOUTUBE_DATA_API_KEY") or None,
         cors_origins=origins,

@@ -211,6 +211,66 @@ class Repository:
             )
             return cur.rowcount
 
+    # ---------- retention ----------
+    def purge_expired(self, keep_original_hours: int, keep_results_days: int, now: datetime | None = None) -> dict:
+        """Enforce the retention policy. A limit of 0 disables that rule.
+
+        * Original uploads older than ``keep_original_hours`` are deleted, unless
+          an analysis of that video is queued or running. The video record stays
+          so finished results can still say which file they came from.
+        * Finished analyses (completed, failed or cancelled) whose completion is
+          older than ``keep_results_days`` are deleted with all their artefacts.
+        * A video record with no stored original and no remaining analyses is
+          removed.
+        """
+        now = now or datetime.now(timezone.utc)
+        counts = {"originals_deleted": 0, "analyses_deleted": 0, "videos_deleted": 0}
+
+        def older_than(iso: str | None, seconds: float) -> bool:
+            if not iso:
+                return False
+            try:
+                ts = datetime.fromisoformat(iso)
+            except ValueError:
+                return False
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            return (now - ts).total_seconds() > seconds
+
+        with self._conn() as c:
+            videos = [dict(r) for r in c.execute("SELECT id, created_at FROM videos")]
+            active = {r["video_id"] for r in c.execute(
+                "SELECT DISTINCT video_id FROM analyses WHERE status IN ('queued', 'processing')")}
+            finished = [dict(r) for r in c.execute(
+                "SELECT id, completed_at FROM analyses WHERE status IN ('completed','completed_with_limitations','failed','cancelled')")]
+
+        if keep_results_days > 0:
+            limit = keep_results_days * 86400
+            for a in finished:
+                if older_than(a["completed_at"], limit):
+                    with self._conn() as c:
+                        c.execute("DELETE FROM analyses WHERE id = ?", (a["id"],))
+                    shutil.rmtree(self.analyses_dir / a["id"], ignore_errors=True)
+                    counts["analyses_deleted"] += 1
+
+        if keep_original_hours > 0:
+            limit = keep_original_hours * 3600
+            for v in videos:
+                folder = self.videos_dir / v["id"]
+                if v["id"] in active or not folder.exists():
+                    continue
+                if older_than(v["created_at"], limit):
+                    shutil.rmtree(folder, ignore_errors=True)
+                    counts["originals_deleted"] += 1
+
+        with self._conn() as c:
+            remaining = {r["video_id"] for r in c.execute("SELECT DISTINCT video_id FROM analyses")}
+            for v in videos:
+                if v["id"] not in remaining and not (self.videos_dir / v["id"]).exists():
+                    c.execute("DELETE FROM videos WHERE id = ?", (v["id"],))
+                    counts["videos_deleted"] += 1
+        return counts
+
     # ---------- artefacts ----------
     def analysis_dir(self, analysis_id: str) -> Path:
         if not valid_id(analysis_id):

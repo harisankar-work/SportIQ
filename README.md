@@ -69,7 +69,7 @@ cd apps/web && npm install && npm run dev
 
 Open http://localhost:3000 and click **Run the demo analysis**. The API health check is at http://localhost:8000/health.
 
-By default the analysis worker runs as a thread inside the API process (`SPORTIQ_EMBEDDED_WORKER=true`). For a separate worker process, set it to `false` and run `python -m app.worker` from `services/cv`. Configuration lives in [.env.example](.env.example).
+By default the analysis worker runs as a thread inside the API process (`SPORTIQ_EMBEDDED_WORKER=true`). For a separate worker process, set it to `false` and run `python -m app.worker` from `services/cv`. Configuration lives in [.env.example](.env.example). The worker also deletes old uploads and results according to the retention settings (see [docs/PRIVACY_AND_RIGHTS.md](docs/PRIVACY_AND_RIGHTS.md)).
 
 Docker: `docker compose up --build` (API, worker, web). The compose file was written without Docker available in the build environment, so it has not been run yet.
 

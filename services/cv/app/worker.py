@@ -20,6 +20,13 @@ from .storage.repository import Repository
 log = logging.getLogger("sportiq.worker")
 
 
+def run_purge(repo: Repository, settings: Settings) -> dict:
+    counts = repo.purge_expired(settings.keep_original_hours, settings.keep_results_days)
+    if any(counts.values()):
+        log.info("retention purge: %s", counts)
+    return counts
+
+
 def process_one(repo: Repository, settings: Settings) -> bool:
     job = repo.claim_next()
     if job is None:
@@ -52,11 +59,24 @@ class WorkerThread(threading.Thread):
         self.repo, self.settings, self.poll = repo, settings, poll_seconds
         self._stop_event = threading.Event()
         self.last_heartbeat = time.time()
+        self._next_purge = 0.0  # purge once at start-up, then every interval
+
+    def maybe_purge(self, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        if now < self._next_purge:
+            return False
+        self._next_purge = now + self.settings.purge_interval_minutes * 60
+        try:
+            run_purge(self.repo, self.settings)
+        except Exception:  # pragma: no cover - never let clean-up stop analyses
+            log.exception("retention purge failed")
+        return True
 
     def run(self) -> None:
         self.repo.recover_interrupted()
         while not self._stop_event.is_set():
             self.last_heartbeat = time.time()
+            self.maybe_purge()
             try:
                 busy = process_one(self.repo, self.settings)
             except Exception:  # pragma: no cover - keep the loop alive

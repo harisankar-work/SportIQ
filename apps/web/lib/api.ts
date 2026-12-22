@@ -121,6 +121,13 @@ export interface Results {
   };
 }
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
@@ -128,7 +135,7 @@ async function handle<T>(res: Response): Promise<T> {
       const body = await res.json();
       if (typeof body.detail === "string") detail = body.detail;
     } catch {}
-    throw new Error(detail);
+    throw new ApiError(detail, res.status);
   }
   return res.json() as Promise<T>;
 }

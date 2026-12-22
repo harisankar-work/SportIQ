@@ -56,6 +56,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "worker": "embedded" if w else "external",
             "worker_alive": bool(w and w.is_alive()) if w else None,
             "youtube_metadata_api": settings.youtube_api_key is not None,
+            "retention": {
+                "keep_original_hours": settings.keep_original_hours or None,
+                "keep_results_days": settings.keep_results_days or None,
+                "purge_interval_minutes": settings.purge_interval_minutes,
+            },
         }
 
     return app

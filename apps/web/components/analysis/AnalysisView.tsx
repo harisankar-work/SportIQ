@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Dashboard } from "@/components/analysis/Dashboard";
 import { Processing } from "@/components/analysis/Processing";
 import { ErrorNote } from "@/components/ui";
-import { api, type AnalysisStatus, type Results } from "@/lib/api";
+import { api, ApiError, type AnalysisStatus, type Results } from "@/lib/api";
 
 const DONE = new Set(["completed", "completed_with_limitations"]);
 const TERMINAL = new Set([...DONE, "failed", "cancelled"]);
@@ -36,6 +36,12 @@ export function AnalysisView({ params }: { params: Promise<{ analysisId: string 
         if (TERMINAL.has(s.status)) return;
       } catch (e) {
         if (cancelled) return;
+        if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
+          // Gone for good (deleted by the user or by the retention policy): stop polling.
+          setStatus(null);
+          setError(`${e.message} Analyses and uploads are removed automatically after the retention period, or when deleted.`);
+          return;
+        }
         setError(e instanceof Error ? (e.message === "Failed to fetch" ? "Lost connection to the analysis service. Retrying…" : e.message) : "Error");
       }
       timer = setTimeout(tick, 1000);

@@ -11,7 +11,12 @@
 - Users must confirm they own the footage or have permission to process it. The server rejects uploads without that confirmation.
 - Files are treated as untrusted. The container signature is checked rather than the extension. ffprobe and OpenCV are invoked without a shell. Files are stored under opaque generated IDs (never the original filename). The artifact endpoint only serves whitelisted names inside the analysis folder, so path traversal is blocked. Uploads are rate-limited per client. There is no generic URL fetcher, so there is no SSRF surface.
 - **Delete:** `DELETE /api/v1/videos/{id}` (the "Delete" button in the UI) removes the original upload, all derived artefacts and results.
-- **Retention settings:** `SPORTIQ_KEEP_ORIGINAL_HOURS` (default 24) and `SPORTIQ_KEEP_RESULTS_DAYS` (default 7) are defined and validated. The automatic purge job that enforces them is **not implemented yet** (tracked as a follow-up). Until it exists, use the delete control or clear the data directory.
+- **Automatic retention clean-up:** the worker enforces the retention policy at start-up and then every `SPORTIQ_PURGE_INTERVAL_MINUTES` (default 10):
+  - Original uploads older than `SPORTIQ_KEEP_ORIGINAL_HOURS` (default 24) are deleted, unless an analysis of that video is still queued or running. Finished results stay viewable; the dashboard switches to the OpenCV-rendered annotated preview once the original is gone.
+  - Finished analyses (completed, failed or cancelled) older than `SPORTIQ_KEEP_RESULTS_DAYS` (default 7), measured from completion, are deleted with all their artefacts (results JSON, CSV, heatmaps, thumbnails, annotated preview).
+  - A video record is removed once it has no stored original and no remaining analyses.
+  - Setting either limit to `0` disables that rule.
+  - The current policy is reported by `GET /health` under `retention`.
 
 ## People in the footage
 - No face recognition, biometric identification, jersey OCR or cross-shot re-identification.
