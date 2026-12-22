@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { DemoButton } from "@/components/DemoButton";
+import { RecentAnalyses } from "@/components/RecentAnalyses";
 import { YouTubeTagStart } from "@/components/YouTubeTagStart";
 
 const STEPS = [
@@ -57,6 +58,8 @@ export default function Home() {
           <PitchIllustration />
         </div>
       </section>
+
+      <RecentAnalyses />
 
       <section aria-labelledby="how" className="border-t border-line/70 py-12">
         <h2 id="how" className="mb-6 text-2xl font-semibold tracking-tight">How it works</h2>

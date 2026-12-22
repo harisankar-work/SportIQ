@@ -150,6 +150,26 @@ class Repository:
         d["cancel_requested"] = bool(d["cancel_requested"])
         return d
 
+    def list_analyses(self, limit: int = 20, offset: int = 0) -> tuple[list[dict], int]:
+        """Newest first, with the source file's name and duration, for a "recent analyses" list."""
+        with self._conn() as c:
+            total = c.execute("SELECT COUNT(*) FROM analyses").fetchone()[0]
+            rows = c.execute(
+                "SELECT a.id, a.video_id, a.status, a.created_at, a.completed_at, "
+                "v.original_filename, v.metadata_json FROM analyses a JOIN videos v ON v.id = a.video_id "
+                "ORDER BY a.created_at DESC, a.rowid DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        out = []
+        for r in rows:
+            meta = json.loads(r["metadata_json"] or "{}")
+            out.append({
+                "analysis_id": r["id"], "video_id": r["video_id"], "filename": r["original_filename"],
+                "duration_seconds": meta.get("duration_seconds"), "status": r["status"],
+                "created_at": r["created_at"], "completed_at": r["completed_at"],
+            })
+        return out, total
+
     def claim_next(self) -> dict | None:
         with self._lock, self._conn() as c:
             row = c.execute(

@@ -203,3 +203,19 @@ def test_demo_clip_numbers_match_ground_truth(client, demo_clip):
             assert matches, f"#{g['number']} in {shot} is not a shirt in that shot"
             kit.setdefault(g["kit_group"], set()).update(matches)
     assert all(len(v) == 1 for v in kit.values())  # each kit group maps to one real team
+
+
+def test_list_analyses_newest_first_with_paging(client, short_clip):
+    vid = upload(client, short_clip).json()["video_id"]
+    ids = [client.post("/api/v1/analyses", json={"video_id": vid, "config": {}}).json()["analysis_id"] for _ in range(3)]
+    r = client.get("/api/v1/analyses").json()
+    assert r["total"] == 3 and [a["analysis_id"] for a in r["analyses"]] == ids[::-1]
+    first = r["analyses"][0]
+    assert first["filename"] == "match clip.webm" and first["status"] == "queued"
+    assert first["duration_seconds"] and first["duration_seconds"] > 0 and first["completed_at"] is None
+    page = client.get("/api/v1/analyses?limit=2&offset=2").json()
+    assert [a["analysis_id"] for a in page["analyses"]] == [ids[0]] and page["total"] == 3
+    for bad in ("limit=0", "limit=101", "offset=-1"):
+        assert client.get(f"/api/v1/analyses?{bad}").status_code == 400
+    client.delete(f"/api/v1/videos/{vid}")
+    assert client.get("/api/v1/analyses").json() == {"analyses": [], "total": 0, "limit": 20, "offset": 0}
