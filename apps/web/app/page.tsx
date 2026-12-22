@@ -39,6 +39,12 @@ export default function Home() {
             <DemoButton />
           </div>
           <p className="text-xs text-muted">Automatic analysis runs on video files you own or are authorised to process.</p>
+          <Link href="/matches" className="block rounded-2xl border border-lime/40 bg-lime/5 p-5 hover:border-lime">
+            <h2 className="font-semibold">Analyse a real match, no clicking →</h2>
+            <p className="mt-1 text-sm text-muted">
+              World Cups, Euros, Messi&apos;s Barcelona and more: shot maps, xG race, passing networks and pressing maps from StatsBomb&apos;s free match data, with the YouTube highlights alongside.
+            </p>
+          </Link>
           <div className="rounded-2xl border border-line bg-panel/70 p-5">
             <h2 className="font-semibold">Watching a match on YouTube?</h2>
             <p className="mb-3 mt-1 text-sm text-muted">

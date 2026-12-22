@@ -1203,3 +1203,13 @@ Decided by the project owner. YouTube links previously only opened a preview, wh
 
 **Still excluded.** Distance, speed, possession, passes and pitch control remain out of scope. Mini-map zones are "nearest visible player", clipped to the camera's field of view, and team width/depth are reported only for visible players with that caveat.
 
+
+## Amendment 4 (22 Dec 2026): real match analysis from StatsBomb open data
+
+Decided by the project owner, after manual pitch tagging was rejected as too much clicking.
+
+- New `/matches` area: pick a match from StatsBomb's free event data and get, automatically, the score and key moments, team stats, a shot map sized by StatsBomb xG, per-shot freeze frames, an xG race, passing networks (completed passes until each team's first substitution or red card) and defensive-action heatmaps with the median action distance from goal.
+- Metrics here (xG, passes, pressures) are StatsBomb's professionally collected data and are labelled as such. The ban on possession, passes, xG and ratings still applies to anything SportIQ derives from video.
+- Licensing: the StatsBomb Public Data User Agreement allows analysis and research but forbids redistributing the data or using it commercially, and asks for the StatsBomb logo on published analysis. So the data is fetched by the user's browser from StatsBomb's GitHub on each visit and never committed, stored server-side or proxied; the page credits StatsBomb, and a public deployment would need the logo added and the terms reviewed again.
+- YouTube stays watch-only: users may paste a highlights link, which plays in YouTube's embedded player next to the charts.
+- The manual pitch-diagram tagger built earlier the same day was parked (git stash), not shipped.
