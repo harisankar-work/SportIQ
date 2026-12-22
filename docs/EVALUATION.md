@@ -69,6 +69,8 @@ New error seen after the change: at Champions League kick-off the referee's oran
 
 The synthetic evaluation above is unchanged by Amendment 5.
 
+To reproduce: `scripts/fetch_demo_clips.py --analyse http://localhost:8000` fetches and prepares the same three clips (verified against Commons' checksums) and starts an analysis of each. The hand checks themselves are not automated.
+
 ## Methodology
 
 - **Split by source.** Never split random frames of one clip between tuning and test; near-duplicate frames leak.
