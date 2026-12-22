@@ -12,6 +12,7 @@ Full spec: `docs/PRODUCT_SPEC.md`. Read the relevant section before changing beh
 - StatsBomb open data (`apps/web/lib/statsbomb.ts`, `/matches`) is fetched by the browser from StatsBomb's GitHub at runtime. Never commit, cache server-side, bundle or proxy it (their agreement forbids redistribution and commercial use), keep the attribution visible, and use hand-made events in tests. Its xG, passes and pressures are StatsBomb's data, shown as such; this does not permit SportIQ to compute those metrics from video.
 - Check licences before adding models, weights, datasets or copied code; record them in `docs/MODEL_CARD.md` / `docs/DATA_SOURCES.md`. Avoid AGPL detectors (e.g. Ultralytics) unless the project decides to accept AGPL.
 - Do not commit secrets, footage, or model weights (see `.gitignore`).
+- `scripts/fetch_demo_clips.py` fetches only its listed, licence-checked Wikimedia Commons files (SHA-1 pinned) into git-ignored `data/demo_clips/`. Add a clip only after reading its Commons licence and recording it in `docs/DATA_SOURCES.md`; never extend it to YouTube or other sites.
 - Uploaded media is untrusted: validate signatures, never pass user strings to a shell, use opaque IDs, keep paths inside the data dir.
 
 ## Layout and conventions

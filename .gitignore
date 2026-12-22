@@ -16,10 +16,14 @@ next-env.d.ts
 *.mp4
 *.mov
 *.webm
+*.ogv
+*.ogg
 *.onnx
 *.pt
 data/samples/*
 !data/samples/README.md
+# Real demo clips fetched by scripts/fetch_demo_clips.py (CC-licensed, never committed)
+data/demo_clips/
 
 # Secrets
 .env
