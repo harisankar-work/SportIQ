@@ -61,8 +61,12 @@ def R(v, c=0.9):
 
 def test_aggregate_requires_agreement():
     assert JN.aggregate_reads([R(10)] * 4 + [R(1)])["value"] == 10
-    assert JN.aggregate_reads([R(10), R(10)])["status"] == "unreadable"  # fewer than 3 reads
-    amb = JN.aggregate_reads([R(10)] * 3 + [R(16)] * 3)
+    assert JN.aggregate_reads([R(10), R(10)])["status"] == "unreadable"
+    # Three agreeing frames are no longer enough (every wrong real-footage read had exactly 3).
+    three = JN.aggregate_reads([R(10)] * 3)
+    assert three["status"] == "unreadable" and three["value"] is None
+    assert JN.aggregate_reads([R(10)] * 4)["value"] == 10
+    amb = JN.aggregate_reads([R(10)] * 4 + [R(16)] * 4)
     assert amb["status"] == "ambiguous" and amb["value"] is None
     small = JN.aggregate_reads([JN.NumberRead("too_small")] * 5)
     assert small["status"] == "too_small" and small["value"] is None

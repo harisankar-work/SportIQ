@@ -55,6 +55,9 @@ class TeamResult:
     assignments: dict[str, tuple[str, float]] = field(default_factory=dict)
     cluster_colors_bgr: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     separation: float | None = None
+    method: str = "global"  # "global" | "per_shot"
+    centres_lab: dict[str, np.ndarray] = field(default_factory=dict)
+    shots: dict[str, dict] = field(default_factory=dict)  # per-shot outcome when method == "per_shot"
 
 
 def _lab_to_bgr(lab: np.ndarray) -> tuple[int, int, int]:
@@ -111,4 +114,70 @@ def cluster_teams(
         else:
             assignments[tid] = (names[int(np.argmin(d[i]))], round(conf, 3))
     colours = {names[k]: _lab_to_bgr(centres[k]) for k in range(2)}
-    return TeamResult("resolved", "Two kit-colour groups were clearly separated.", assignments, colours, round(separation, 3))
+    return TeamResult(
+        "resolved", "Two kit-colour groups were clearly separated.", assignments, colours, round(separation, 3),
+        centres_lab={names[k]: centres[k].copy() for k in range(2)},
+    )
+
+
+def cluster_teams_by_shot(
+    features_by_shot: dict[str, dict[str, list[np.ndarray]]],
+    max_match_distance: float = 30.0,
+    min_match_margin: float = 0.6,
+) -> TeamResult:
+    """Fallback when whole-clip grouping abstains: group each camera shot on its own.
+
+    Whole-clip clustering fails when one shot is full of non-player kits (e.g.
+    pre-match ceremony staff), even if every match shot has two clear kits.
+    Each shot is clustered with ``cluster_teams``. The shot with the clearest
+    kit pair that the most shots agree on sets the reference colours; every
+    other resolved shot is aligned to it (or swapped) only if its two centres clearly match the
+    reference ones. Shots that cannot be aligned keep all tracks unresolved,
+    so an unrelated pair of colours never becomes a "team".
+    """
+    all_tids = [tid for feats in features_by_shot.values() for tid in feats]
+    per_shot = {sid: cluster_teams(feats) for sid, feats in features_by_shot.items()}
+    resolved = {sid: r for sid, r in per_shot.items() if r.status == "resolved"}
+    shots: dict[str, dict] = {
+        sid: {"status": r.status, "separation": r.separation} for sid, r in per_shot.items()
+    }
+    if not resolved:
+        return TeamResult(
+            "unresolved",
+            "Kit colours were not clearly separable in this footage, either across the clip or within any single shot.",
+            {tid: ("unresolved", 0.0) for tid in all_tids}, method="per_shot", shots=shots,
+        )
+    def align(c: dict[str, np.ndarray], ref: dict[str, np.ndarray]) -> dict[str, str] | None:
+        keep = np.linalg.norm(c["team_a"] - ref["team_a"]) + np.linalg.norm(c["team_b"] - ref["team_b"])
+        swap = np.linalg.norm(c["team_a"] - ref["team_b"]) + np.linalg.norm(c["team_b"] - ref["team_a"])
+        best, other = (keep, swap) if keep <= swap else (swap, keep)
+        mapping = {"team_a": "team_a", "team_b": "team_b"} if keep <= swap else {"team_a": "team_b", "team_b": "team_a"}
+        worst = max(np.linalg.norm(c[k] - ref[mapping[k]]) for k in ("team_a", "team_b"))
+        if worst > max_match_distance or best > min_match_margin * other:
+            return None
+        return mapping
+
+    # Reference: the shot whose two kits the most other shots agree with, then the clearest one.
+    # (Clearest alone is wrong: a ceremony shot of grey bibs vs black coats can out-separate the match kits.)
+    def support(sid: str) -> tuple[int, float]:
+        ref = resolved[sid].centres_lab
+        return sum(align(r.centres_lab, ref) is not None for r in resolved.values()), resolved[sid].separation or 0.0
+
+    ref_id = max(resolved, key=support)
+    ref = resolved[ref_id].centres_lab
+    assignments: dict[str, tuple[str, float]] = {tid: ("unresolved", 0.0) for tid in all_tids}
+    aligned, seps = [], []
+    for sid, r in resolved.items():
+        mapping = {"team_a": "team_a", "team_b": "team_b"} if sid == ref_id else align(r.centres_lab, ref)
+        if mapping is None:
+            shots[sid] = {"status": "not_aligned", "separation": r.separation}
+            continue
+        shots[sid] = {"status": "aligned" if sid != ref_id else "reference", "separation": r.separation}
+        aligned.append(sid); seps.append(r.separation or 0.0)
+        for tid, (lab, conf) in r.assignments.items():
+            assignments[tid] = (mapping[lab], conf) if lab in mapping else (lab, conf)
+    reason = (f"Kit colours were mixed across the clip, so they were grouped per camera shot: "
+              f"{len(aligned)} of {len(per_shot)} shots matched the reference shot's two kits (the pair most shots agree on); the rest stay unresolved.")
+    colours = {k: _lab_to_bgr(v) for k, v in ref.items()}
+    return TeamResult("resolved", reason, assignments, colours, round(float(np.median(seps)), 3),
+                      method="per_shot", centres_lab=dict(ref), shots=shots)
