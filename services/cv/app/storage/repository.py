@@ -128,6 +128,22 @@ class Repository:
         return True
 
     # ---------- analyses ----------
+    def delete_analysis(self, analysis_id: str) -> str:
+        """Delete one finished analysis and its files; the video and its other analyses stay.
+
+        Returns "deleted", "not_found", or "running" (queued or processing: cancel it first).
+        """
+        a = self.get_analysis(analysis_id)
+        if not a:
+            return "not_found"
+        if a["status"] not in TERMINAL_STATUSES:
+            return "running"
+        with self._conn() as c:
+            c.execute("DELETE FROM analyses WHERE id = ? AND status IN (%s)" % ",".join("?" * len(TERMINAL_STATUSES)),
+                      (analysis_id, *sorted(TERMINAL_STATUSES)))
+        shutil.rmtree(self.analyses_dir / analysis_id, ignore_errors=True)
+        return "deleted"
+
     def create_analysis(self, video_id: str, config: dict) -> dict:
         aid = new_id("an")
         with self._conn() as c:

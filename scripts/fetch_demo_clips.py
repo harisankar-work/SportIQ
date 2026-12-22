@@ -1,14 +1,20 @@
 """Fetch the real-footage demo clips from Wikimedia Commons and prepare them for SportIQ.
 
-Three freely licensed clips are used for the real-footage spot check
-(docs/EVALUATION.md). This script downloads the original files from Wikimedia
+Three freely licensed clips, each from a single match and at most 2 minutes long,
+make up the real-footage demo (docs/EVALUATION.md). Compilations and tributes
+are deliberately excluded: they mix matches, kits and players, which makes
+kit groups, shirt numbers and squad lists misleading. This script downloads the original files from Wikimedia
 Commons, checks each one against the SHA-1 that Commons publishes, and builds
 the demo videos with the same steps used in the spot check:
 
   wc22_valencia.webm   2022 World Cup opening goal, used as is (22 s)
   rmj_joined.webm      12 Real Madrid-Juventus fan clips joined on their real
-                       timeline (the camera recorded about 2 frames a second)
-  ronaldo_3min.webm    Real Madrid's Ronaldo tribute, cut to 2:04-5:04
+                       timeline (the camera recorded about 2 frames a second),
+                       then the 2 minutes from 1:10 to 3:10, which hold both
+                       wide shots of play
+  nafta_rakoczi.webm   NK Nafta 1903 3-2 Kaposvari Rakoczi, the club's own
+                       highlights from one raised camera, cut to the 1:45 of
+                       play (0:12-1:57)
 
 The originals are byte-identical everywhere (checksums), but the re-encoded
 videos are not: the same frames and timing, with small pixel differences between
@@ -80,7 +86,7 @@ class Clip:
     page: str
     sources: list[Source]
     prepare: str  # "copy" | "join_timed" | "cut"
-    cut: tuple[float, float] | None = None
+    cut: tuple[float, float] | None = None  # window kept, in seconds of the (joined) video
     notes: list[str] = field(default_factory=list)
 
 
@@ -121,20 +127,24 @@ CLIPS: list[Clip] = [
             _rmj(12, "7/73", "7d441871aa737ea0bc0e0fa106d86c16d44a2285", 1551246),
         ],
         prepare="join_timed",
+        cut=(70.0, 190.0),
         notes=["Twelve clips joined in order. The camera recorded about 2 frames a second, so each frame is "
-               "held until the next to keep real timing. Mostly crowd shots, with kick-off and some open play."],
+               "held until the next to keep real timing. Then cut to 1:10-3:10, the 2 minutes holding both "
+               "wide shots of play; the rest is mostly crowd."],
     ),
     Clip(
-        key="ronaldo_3min",
-        title='Real Madrid C.F., "Thank you, Cristiano Ronaldo" (broadcast highlights, 2:04-5:04)',
+        key="nafta_rakoczi",
+        title="NK Nafta 1903 3-2 Kaposvari Rakoczi FC (club highlights, published 5 July 2019)",
         licence="CC BY 3.0",
-        credit="Real Madrid C.F. (released on YouTube under CC BY; reviewed on Commons)",
-        page="https://commons.wikimedia.org/wiki/File:THANK_YOU,_CRISTIANO_RONALDO_-_Real_Madrid_Official_Video.webm",
-        sources=[Source("9/97/THANK_YOU,_CRISTIANO_RONALDO_-_Real_Madrid_Official_Video.webm",
-                        "fd16603a3c9df059d83bbd0a0d3d8add2981575d", 113596863)],
+        credit="NK Nafta 1903 (released on YouTube under CC BY; licence reviewed on Commons)",
+        page="https://commons.wikimedia.org/wiki/File:NK_Nafta_1903_-_Kaposv%C3%A1ri_R%C3%A1k%C3%B3czi_3-2.webm",
+        sources=[Source("0/0a/NK_Nafta_1903_-_Kaposv\u00e1ri_R\u00e1k\u00f3czi_3-2.webm",
+                        "b0d553babbc1506ba626d7361f88a85533bd971f", 179116345)],
         prepare="cut",
-        cut=(124.0, 304.0),
-        notes=["Cut to the 3 minutes with the most match footage: fast-cut broadcast shots, close-ups and title cards."],
+        cut=(12.0, 117.0),
+        notes=["One match, filmed from a single raised camera beside the pitch: blue (Nafta) against green, "
+               "all five goals. Cut to 0:12-1:57, dropping the white intro and the end card. The 4K original "
+               "is scaled to 1280x720."],
     ),
 ]
 
@@ -202,14 +212,18 @@ def _fit(frame):
     return cv2.resize(frame, OUT_SIZE, interpolation=cv2.INTER_AREA)
 
 
-def join_timed(inputs: list[Path], out: Path, fps: float = OUT_FPS, last_hold: float = 0.48) -> float:
+def join_timed(inputs: list[Path], out: Path, fps: float = OUT_FPS, last_hold: float = 0.48,
+               window: tuple[float, float] | None = None) -> float:
     """Join clips on their real timestamps; each source frame is held until the next one.
 
     Low-frame-rate clips (e.g. a camera recording 2 frames a second) keep their real
-    duration instead of playing back as a fast stop-motion. Returns output seconds.
+    duration instead of playing back as a fast stop-motion. With `window`, only
+    [start, end) seconds of the joined timeline are written. Returns output seconds.
     """
+    lo, hi = (int(round(window[0] * fps)), int(round(window[1] * fps))) if window else (0, None)
     writer = _writer(out, fps)
-    written = 0
+    written = 0  # position on the joined timeline, in output frames
+    kept = 0
     try:
         for src in inputs:
             cap = cv2.VideoCapture(str(src))
@@ -226,12 +240,18 @@ def join_timed(inputs: list[Path], out: Path, fps: float = OUT_FPS, last_hold: f
             for k, (_, f) in enumerate(frames):
                 nxt = (frames[k + 1][0] - t0) if k + 1 < len(frames) else (frames[-1][0] - t0 + last_hold)
                 target = start + int(round(nxt * fps))
-                while written < target:
-                    writer.write(f)
+                while written < target and (hi is None or written < hi):
+                    if written >= lo:
+                        writer.write(f)
+                        kept += 1
                     written += 1
+            if hi is not None and written >= hi:
+                break
     finally:
         writer.release()
-    return written / fps
+    if kept == 0:
+        raise RuntimeError("the window is outside the joined clips")
+    return kept / fps
 
 
 def cut(src: Path, out: Path, start: float, end: float) -> float:
@@ -262,7 +282,7 @@ def cut(src: Path, out: Path, start: float, end: float) -> float:
     return n / fps
 
 
-RECIPE_VERSION = 1  # bump when a prepare step changes, so existing outputs are rebuilt
+RECIPE_VERSION = 2  # bump when a prepare step changes, so existing outputs are rebuilt
 
 
 def _recipe(clip: Clip) -> dict:
@@ -298,7 +318,7 @@ def prepare(clip: Clip, raw: list[Path], out_dir: Path) -> Path:
         if clip.prepare == "copy":
             tmp.write_bytes(raw[0].read_bytes())
         elif clip.prepare == "join_timed":
-            join_timed(raw, tmp)
+            join_timed(raw, tmp, window=clip.cut)
         elif clip.prepare == "cut":
             assert clip.cut is not None
             cut(raw[0], tmp, *clip.cut)

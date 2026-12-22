@@ -66,6 +66,26 @@ def test_join_timed_keeps_real_duration_of_low_frame_rate_clips(tmp_path):
     assert (cv2.VideoCapture(str(out)).get(cv2.CAP_PROP_FRAME_WIDTH), ) == (fdc.OUT_SIZE[0],)
 
 
+def test_join_timed_window_keeps_only_that_part_of_the_timeline(tmp_path):
+    a, b = tmp_path / "a.webm", tmp_path / "b.webm"
+    make_clip(a, 2.0, 4)  # 0-2 s of the joined timeline
+    make_clip(b, 2.0, 6)  # 2-5 s
+    out = tmp_path / "joined.webm"
+    secs = fdc.join_timed([a, b], out, fps=25.0, last_hold=0.5, window=(1.0, 4.0))
+    assert secs == pytest.approx(3.0, abs=0.05)
+    assert frames_and_fps(out)[0] == pytest.approx(75, abs=1)
+    with pytest.raises(RuntimeError):
+        fdc.join_timed([a, b], tmp_path / "none.webm", fps=25.0, window=(30.0, 40.0))
+
+
+def test_demo_clips_are_single_matches_of_at_most_two_minutes():
+    # Compilations and tributes mix matches and kits, which makes kit groups and squad lists misleading.
+    assert [c.key for c in fdc.CLIPS] == ["wc22_valencia", "rmj_joined", "nafta_rakoczi"]
+    for c in fdc.CLIPS:
+        if c.prepare != "copy":
+            assert c.cut is not None and c.cut[1] - c.cut[0] <= 120.0
+
+
 def test_cut_copies_only_the_requested_window(tmp_path):
     src = tmp_path / "src.webm"
     make_clip(src, 25.0, 100)  # 4 s

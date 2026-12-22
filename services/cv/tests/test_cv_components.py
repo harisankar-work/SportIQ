@@ -59,6 +59,31 @@ def test_pitch_blob_detector_finds_players_and_ignores_closeups():
     assert PitchBlobDetector().predict(solid(RED, 360, 640)) == []
 
 
+def test_trees_behind_the_pitch_are_not_players():
+    # Pitch at the bottom, a band of darker "trees" above it, joined by grass so the broad green mask
+    # treats them as one area. Gaps in the foliage (sky) used to come out as player-shaped blobs.
+    img = solid(GREEN, 360, 640)
+    img[0:140] = (25, 70, 30)  # foliage: same hue as the grass but much darker, as trees are
+    for x in (60, 200, 340, 480):
+        img[40:80, x:x + 14] = (235, 225, 210)  # sky showing through the trees
+    for x in (150, 400):
+        img[250:290, x:x + 14] = (200, 80, 40)  # two players on the pitch
+    dets = PitchBlobDetector().predict(img)
+    assert len(dets) == 2 and all(d.bbox_xyxy[1] >= 200 for d in dets)
+
+
+def test_green_kit_is_not_mistaken_for_grass():
+    # A dark green shirt on a lighter pitch: the shirt colour must come from the shirt itself.
+    from app.pipeline.team_clustering import torso_feature
+    import cv2 as _cv2
+    img = solid(GREEN, 360, 640)
+    kit = (20, 90, 25)  # dark green (BGR), inside the broad "grass" hue range
+    img[200:260, 300:320] = kit
+    feat = torso_feature(img, (300, 200, 320, 260))
+    want = _cv2.cvtColor(np.uint8([[kit]]), _cv2.COLOR_BGR2LAB)[0, 0].astype(float)
+    assert feat is not None and np.linalg.norm(feat - want) < 3
+
+
 # ---------------- tracking ----------------
 def test_single_moving_box_keeps_one_track():
     trk = ShotLocalTracker(TrackerConfig())
@@ -90,6 +115,83 @@ def test_low_confidence_detection_recovers_existing_track_but_never_starts_one()
     trk.update([Detection((400, 100, 416, 144), 0.4)], 0.4, 2)  # low score elsewhere: ignored
     tracks = trk.all_tracks()
     assert len(tracks) == 1 and len(tracks[0].observations) == 2
+
+
+def _box(x, y=100, w=16, h=44):
+    return (x, y, x + w, y + h)
+
+
+def _walk_hide_return(cfg, return_x, hidden=6, compatible=None, shot_change=False):
+    """A player walks right 5 px per frame, is hidden for `hidden` frames, then a detection appears at return_x."""
+    trk = ShotLocalTracker(cfg)
+    trk.reset("shot_001")
+    for k in range(5):
+        trk.update([Detection(_box(100 + 5 * k), 0.9)], k * 0.2, k)
+    for k in range(5, 5 + hidden):
+        trk.update([], k * 0.2, k)
+    if shot_change:
+        trk.reset("shot_002")
+    for k in range(5 + hidden, 8 + hidden):
+        trk.update([Detection(_box(return_x + 5 * (k - 5 - hidden)), 0.9)], k * 0.2, k, compatible=compatible)
+    return trk
+
+
+def test_lost_player_is_rejoined_where_they_should_be():
+    # Hidden 1.2 s (a 1.4 s gap): longer than the lost-track buffer, so plain ByteTrack would start a second track.
+    trk = _walk_hide_return(TrackerConfig(), return_x=155)
+    tracks = trk.all_tracks()
+    assert len(tracks) == 1 and tracks[0].rejoins == 1 and len(tracks[0].observations) == 8
+    assert trk.rejoin_count == 1
+    plain = _walk_hide_return(TrackerConfig(rejoin_enabled=False), return_x=155).all_tracks()
+    assert len(plain) == 2
+
+
+def test_rejoin_refuses_far_late_vetoed_or_other_shot():
+    assert len(_walk_hide_return(TrackerConfig(), return_x=400).all_tracks()) == 2  # too far away
+    assert len(_walk_hide_return(TrackerConfig(), return_x=155, hidden=10).all_tracks()) == 2  # gap over 1.6 s
+    assert len(_walk_hide_return(TrackerConfig(), return_x=155, compatible=lambda t, d: False).all_tracks()) == 2  # kit differs
+    ids = sorted(t.track_id for t in _walk_hide_return(TrackerConfig(), return_x=155, shot_change=True).all_tracks())
+    assert ids == ["shot_001_track_01", "shot_002_track_01"]  # never across a camera cut
+
+
+def test_rejoin_refuses_a_very_different_box_size():
+    trk = ShotLocalTracker(TrackerConfig())
+    trk.reset("shot_001")
+    for k in range(4):
+        trk.update([Detection(_box(100), 0.9)], k * 0.2, k)
+    for k in range(4, 11):
+        trk.update([], k * 0.2, k)
+    trk.update([Detection(_box(100, y=60, w=32, h=88), 0.9)], 11 * 0.2, 11)  # twice as tall: someone nearer the camera
+    assert len(trk.all_tracks()) == 2
+
+
+def test_two_hidden_players_each_get_their_own_track_back():
+    trk = ShotLocalTracker(TrackerConfig())
+    trk.reset("shot_001")
+    for k in range(4):
+        trk.update([Detection(_box(100), 0.9), Detection(_box(220), 0.9)], k * 0.2, k)
+    for k in range(4, 11):
+        trk.update([], k * 0.2, k)
+    trk.update([Detection(_box(214), 0.9), Detection(_box(108), 0.9)], 11 * 0.2, 11)
+    tracks = sorted(trk.all_tracks(), key=lambda t: t.local_id)
+    assert len(tracks) == 2
+    assert tracks[0].observations[-1].bbox_xyxy[0] == 108 and tracks[1].observations[-1].bbox_xyxy[0] == 214
+
+
+def test_peak_visible_counts_tracks_in_one_frame():
+    from app.pipeline.metrics import peak_visible
+
+    trk = ShotLocalTracker(TrackerConfig())
+    trk.reset("shot_001")
+    for k in range(4):
+        trk.update([Detection(_box(100 + 100 * i), 0.9) for i in range(3 if k < 2 else 2)], k * 0.2, k)
+    trk.reset("shot_002")
+    for k in range(4, 7):
+        trk.update([Detection(_box(100 + 100 * i), 0.9) for i in range(5)], k * 0.2, k)
+    p = peak_visible(trk.all_tracks())
+    assert p["value"] == 5 and p["shot_id"] == "shot_002" and p["at_seconds"] == 0.8
+    assert p["by_shot"] == {"shot_001": 3, "shot_002": 5}
+    assert peak_visible([])["value"] is None
 
 
 # ---------------- team clustering ----------------

@@ -112,3 +112,25 @@ def zone_shares(points_norm: list[tuple[float, float]]) -> dict | None:
 
 def unsupported(status: str = "not_supported_by_highlights") -> dict:
     return {"value": None, "status": status}
+
+
+def peak_visible(tracks) -> dict:
+    """Most tracks with an observation in the same sampled frame, overall and per shot.
+
+    `tracks` are tracking.Track objects (stable ones). Tracks of different shots never share a frame.
+    """
+    per_frame: dict[int, int] = {}
+    frame_info: dict[int, tuple[float, str]] = {}
+    for t in tracks:
+        for o in t.observations:
+            per_frame[o.sample_index] = per_frame.get(o.sample_index, 0) + 1
+            frame_info[o.sample_index] = (o.timestamp_seconds, t.shot_id)
+    by_shot: dict[str, int] = {}
+    for idx, n in per_frame.items():
+        sid = frame_info[idx][1]
+        by_shot[sid] = max(by_shot.get(sid, 0), n)
+    if not per_frame:
+        return {"value": None, "at_seconds": None, "shot_id": None, "by_shot": {}}
+    best = min(per_frame, key=lambda i: (-per_frame[i], i))  # earliest frame with the most
+    return {"value": per_frame[best], "at_seconds": round(frame_info[best][0], 3), "shot_id": frame_info[best][1], "by_shot": by_shot}
+

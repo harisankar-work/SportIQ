@@ -8,8 +8,16 @@ not copied:
 2. Match high-confidence detections to tracks with the Hungarian algorithm on
    a buffered-IoU cost (boxes enlarged so sparse 5 FPS sampling still overlaps).
 3. Match leftover tracks to low-confidence detections (recovers occluded players).
-4. Start tracks from unmatched high-confidence detections; drop tracks lost for
-   too long.
+4. Rejoin: before starting a new track, try to hand each unmatched
+   high-confidence detection back to a track of the same shot that lost its
+   player in the last ~1.6 s (still lost, or already closed). This uses only
+   where the player was last seen, their recent motion and box size, plus an
+   optional compatibility check from the caller (the runner compares kit
+   colour). It fixes the main cause of broken tracks: after a player is hidden
+   or crosses another for a moment, the Kalman prediction drifts away and the
+   IoU match in steps 2-3 fails. No appearance model or identity is used.
+5. Start tracks from the detections still unmatched; close tracks lost for too
+   long.
 
 Tracks are reset at every confirmed camera cut. Track IDs are local to a shot
 and are NOT player identities.
@@ -17,6 +25,7 @@ and are NOT player identities.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import cv2
@@ -35,6 +44,14 @@ class TrackerConfig:
     low_match_cost_max: float = 0.6
     buffer_scale: float = 0.6  # each side enlarged by this fraction of box size
     max_lost_frames: int = 5
+    # Rejoining a lost track (step 4). Distances are in multiples of the box height.
+    rejoin_enabled: bool = True
+    rejoin_max_gap_seconds: float = 1.6
+    rejoin_base_distance: float = 0.6  # allowed at a zero-second gap
+    rejoin_distance_per_second: float = 0.8  # extra allowance per second of gap
+    rejoin_max_distance: float = 1.5
+    rejoin_max_height_ratio: float = 1.4  # box heights within this factor of each other
+    rejoin_motion_horizon_seconds: float = 0.6  # extrapolate recent motion at most this far
 
 
 @dataclass
@@ -95,7 +112,7 @@ def buffered_iou_matrix(a: list[tuple], b: list[tuple], scale: float) -> np.ndar
     return np.where(union > 0, inter / union, 0.0).astype(np.float32)
 
 
-@dataclass
+@dataclass(eq=False)  # tracks are compared by identity
 class Track:
     local_id: int
     shot_id: str
@@ -104,9 +121,20 @@ class Track:
     lost_frames: int = 0
     predicted_box: tuple[float, float, float, float] | None = None
 
+    rejoins: int = 0
+
     @property
     def track_id(self) -> str:
         return f"{self.shot_id}_track_{self.local_id:02d}"
+
+    def last_motion(self) -> tuple[float, float]:
+        """Footpoint velocity in px/s over the last few observations (0 when unknown)."""
+        obs = self.observations[-3:]
+        if len(obs) < 2 or obs[-1].timestamp_seconds <= obs[0].timestamp_seconds:
+            return 0.0, 0.0
+        dt = obs[-1].timestamp_seconds - obs[0].timestamp_seconds
+        (x0, y0), (x1, y1) = obs[0].footpoint, obs[-1].footpoint
+        return (x1 - x0) / dt, (y1 - y0) / dt
 
     def predict(self) -> tuple[float, float, float, float]:
         state = self.kf.predict().reshape(-1)
@@ -124,18 +152,46 @@ class Track:
         self.lost_frames = 0
 
 
+Compatible = Callable[[Track, Detection], bool]
+
+
+def rejoin_cost(track: Track, det: Detection, timestamp: float, cfg: TrackerConfig) -> float | None:
+    """Footpoint distance (in box heights) from where the track's player should be now, or None if out of range."""
+    if not track.observations:
+        return None
+    last = track.observations[-1]
+    gap = timestamp - last.timestamp_seconds
+    if gap <= 0 or gap > cfg.rejoin_max_gap_seconds + 1e-6:
+        return None
+    h_last = max(1.0, last.bbox_xyxy[3] - last.bbox_xyxy[1])
+    h_det = max(1.0, det.bbox_xyxy[3] - det.bbox_xyxy[1])
+    if max(h_last, h_det) / min(h_last, h_det) > cfg.rejoin_max_height_ratio:
+        return None
+    vx, vy = track.last_motion()
+    horizon = min(gap, cfg.rejoin_motion_horizon_seconds)
+    fx, fy = last.footpoint
+    px, py = fx + vx * horizon, fy + vy * horizon
+    dx, dy = footpoint_of(det.bbox_xyxy)
+    dist = float(np.hypot(dx - px, dy - py)) / ((h_last + h_det) / 2)
+    allowed = min(cfg.rejoin_max_distance, cfg.rejoin_base_distance + cfg.rejoin_distance_per_second * gap)
+    return dist if dist <= allowed else None
+
+
 class ShotLocalTracker:
     def __init__(self, config: TrackerConfig | None = None):
         self.config = config or TrackerConfig()
         self.shot_id = "shot_000"
         self.active: list[Track] = []
         self.finished: list[Track] = []
+        self.recently_closed: list[Track] = []  # closed tracks of the current shot that may still be rejoined
         self._next_id = 1
+        self.rejoin_count = 0
 
     def reset(self, shot_id: str) -> None:
         """Close every track (camera cut) and start a fresh ID space for the new shot."""
         self.finished.extend(self.active)
         self.active = []
+        self.recently_closed = []  # never rejoin across a camera cut
         self._next_id = 1
         self.shot_id = shot_id
 
@@ -152,7 +208,45 @@ class ShotLocalTracker:
                 ud.discard(c)
         return matches, sorted(ut), sorted(ud)
 
-    def update(self, detections: list[Detection], timestamp: float, sample_index: int) -> list[Track]:
+    def _rejoin(self, dets: list[Detection], timestamp: float, sample_index: int, compatible: Compatible | None) -> list[int]:
+        """Hand unmatched detections back to recently lost tracks of this shot. Returns indices still unmatched."""
+        cfg = self.config
+        self.recently_closed = [
+            t for t in self.recently_closed
+            if timestamp - t.observations[-1].timestamp_seconds <= cfg.rejoin_max_gap_seconds + 1e-6
+        ]
+        candidates = [t for t in self.active if t.lost_frames > 0] + self.recently_closed
+        if not dets or not candidates:
+            return list(range(len(dets)))
+        big = 1e6
+        cost = np.full((len(candidates), len(dets)), big, dtype=np.float64)
+        for i, t in enumerate(candidates):
+            for j, d in enumerate(dets):
+                c = rejoin_cost(t, d, timestamp, cfg)
+                if c is not None and (compatible is None or compatible(t, d)):
+                    cost[i, j] = c
+        rows, cols = linear_sum_assignment(cost)
+        used: set[int] = set()
+        for r, c in zip(rows, cols):
+            if cost[r, c] >= big:
+                continue
+            t, d = candidates[r], dets[c]
+            # Restart the motion model at the new position: the old prediction is what drifted.
+            t.kf = _make_kalman(d.bbox_xyxy)
+            t.predicted_box = d.bbox_xyxy
+            t.update(d, timestamp, sample_index, correct=False)
+            t.rejoins += 1
+            self.rejoin_count += 1
+            if t in self.recently_closed:
+                self.recently_closed.remove(t)
+                self.finished.remove(t)
+                self.active.append(t)
+            used.add(c)
+        return [j for j in range(len(dets)) if j not in used]
+
+    def update(self, detections: list[Detection], timestamp: float, sample_index: int,
+               compatible: Compatible | None = None) -> list[Track]:
+        """Advance one sampled frame. `compatible(track, det)` may veto a rejoin (e.g. different kit colour)."""
         cfg = self.config
         for t in self.active:
             t.predict()
@@ -170,6 +264,10 @@ class ShotLocalTracker:
         for i in unmatched_t2:
             remaining[i].lost_frames += 1
 
+        if cfg.rejoin_enabled:
+            leftover = [high[i] for i in unmatched_hd]
+            unmatched_hd = [unmatched_hd[k] for k in self._rejoin(leftover, timestamp, sample_index, compatible)]
+
         for di in unmatched_hd:
             d = high[di]
             if d.confidence >= cfg.new_track_threshold:
@@ -183,6 +281,7 @@ class ShotLocalTracker:
         for t in self.active:
             if t.lost_frames > cfg.max_lost_frames:
                 self.finished.append(t)
+                self.recently_closed.append(t)
             else:
                 still.append(t)
         self.active = still

@@ -68,6 +68,7 @@ export interface Track {
   observed_frames: number;
   mean_detection_confidence: number;
   quality_flags: string[];
+  rejoins?: number; // times this segment picked its player back up after losing them (tracker 0.2.0+)
   stable: boolean;
   jersey_number?: JerseyNumber;
   observations: Observation[];
@@ -109,6 +110,7 @@ export interface Shot {
   quality: Quality;
   flags: string[];
   stable_tracks: number;
+  peak_visible_tracks?: number | null;
   thumbnail: string | null;
   pitch_calibration: {
     status: string;
@@ -221,6 +223,8 @@ export const api = {
   cancel: (id: string) => fetch(`${API_BASE}/api/v1/analyses/${encodeURIComponent(id)}/cancel`, { method: "POST" }).then((r) => handle<AnalysisStatus>(r)),
   retry: (id: string) =>
     fetch(`${API_BASE}/api/v1/analyses/${encodeURIComponent(id)}/retry`, { method: "POST" }).then((r) => handle<{ analysis_id: string }>(r)),
+  deleteAnalysis: (id: string) =>
+    fetch(`${API_BASE}/api/v1/analyses/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => handle<{ deleted: boolean }>(r)),
   deleteVideo: (id: string) => fetch(`${API_BASE}/api/v1/videos/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => handle<{ deleted: boolean }>(r)),
 };
 

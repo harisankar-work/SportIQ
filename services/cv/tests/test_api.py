@@ -117,6 +117,27 @@ def test_full_analysis_flow_and_delete(client, short_clip):
     assert client.get(f"/api/v1/analyses/{a['analysis_id']}").status_code == 404
 
 
+def test_delete_one_analysis_keeps_the_video(client, short_clip):
+    v = upload(client, short_clip).json()
+    first = client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()["analysis_id"]
+    # Still queued: refused, so a running job never loses its folder.
+    assert client.delete(f"/api/v1/analyses/{first}").status_code == 409
+    assert process_one(client.repo, client.app.state.settings)
+    second = client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()["analysis_id"]
+    assert process_one(client.repo, client.app.state.settings)
+
+    r = client.delete(f"/api/v1/analyses/{first}")
+    assert r.status_code == 200 and r.json()["deleted"] is True
+    assert client.get(f"/api/v1/analyses/{first}").status_code == 404
+    assert not (client.repo.analyses_dir / first).exists()
+    # The video and the other analysis are untouched.
+    assert client.get(f"/api/v1/videos/{v['video_id']}").json()["original_available"] is True
+    assert client.get(f"/api/v1/analyses/{second}/results").status_code == 200
+    assert [a["analysis_id"] for a in client.get("/api/v1/analyses").json()["analyses"]] == [second]
+    assert client.delete(f"/api/v1/analyses/{first}").status_code == 404
+    assert client.delete("/api/v1/analyses/..%2Fsportiq").status_code == 404
+
+
 def test_cancel_queued_and_retry(client, short_clip):
     v = upload(client, short_clip).json()
     a = client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()

@@ -648,6 +648,10 @@ Return a versioned JSON result conforming to the schema in §10.
 
 Delete original file, derived files, and dependent results unless retention settings explicitly say otherwise.
 
+`DELETE /api/v1/analyses/{analysis_id}` (Amendment 8)
+
+Delete one finished analysis and its derived files; the video and its other analyses stay, so old runs can be removed after a re-run. Refused (409) while the analysis is queued or running.
+
 ---
 
 ## 10. Result data model
@@ -1240,5 +1244,19 @@ Decided by the project owner, who asked for team names, player names and numbers
 - **No recognition of people.** Face recognition and biometric identification stay out of scope; tracks without a readable number stay unnamed.
 - **Storage:** squad lists are kept only in the user's browser (localStorage, per analysis), like YouTube tags. They are not sent to the API, written into results, exports or the rendered video, or committed. StatsBomb lineups used this way are fetched by the browser and kept only there, never stored server-side.
 - A squad list describes one match. The UI says that compilations mix matches, so names there can be wrong.
-- Coverage is honest: in the spot check only a few players per clip had readable numbers (7 of 398 tracks in the Ronaldo clip), so most players stay unnamed.
+- Coverage is honest: in the spot check only a few players per clip had readable numbers (7 of 398 track segments in the Ronaldo clip), so most players stay unnamed.
+
+## Amendment 8 (22 Dec 2026): rejoining tracks within a shot, segments vs players, single-match demo clips
+
+Decided by the project owner after asking why a clip showed 398 tracks when a match has at most 22 players.
+
+- **Rejoining within a shot.** Before starting a new track, the tracker may hand an unmatched detection back to a track of the same camera shot that lost its player in the last 1.6 seconds, when the detection is where that player should be (last position plus recent motion, within 0.6-1.5 box heights depending on the gap), about the same size (heights within a factor of 1.4), and, when kit colours are available, within a set Lab distance of that track's torso colour. This is motion and kit colour only: no appearance embedding, face or body recognition. Tracks still never cross a camera cut, and track IDs stay shot-local. On the synthetic clip it cut ID switches from 22 to 10 (docs/EVALUATION.md); it has not been measured on real footage.
+- **Detector 0.2.0.** The default detector finds the pitch from the colour of the playing surface (median grass colour at the bottom of the frame) instead of every green pixel, so trees and grass banks behind the pitch no longer produce false players. Found on the NK Nafta clip, where trees made up most of the 35 boxes in one frame and kit grouping split trees from players.
+- **Detector 0.3.0.** Blobs with under 8% of pixels clearly unlike the grass around them are dropped: narrowing "pitch" to the playing-surface colour (0.2.0) let lighter mowing stripes through, and on the NK Nafta clip about a third of the stable tracks were plain grass.
+- **Kit colour from the shirt, not from "not green".** The torso colour now leaves out only pixels close to the grass around each player, and kit groups are compared with lightness in CIE proportions. Treating every green pixel as grass erased green kits, and the green and blue teams of the Nafta clip mixed. Synthetic evaluation unchanged.
+- **Shirt-number reader 0.2.0.** Trained on bold, condensed glyphs like real shirt numbers; a digit's holes must fit its class; a candidate below a number clipped by the crop is not read. On the three demo clips this removed both remaining wrong numbers (a 33 read as 13, a blurred 39 as 8) and the new reader read 7, 9 and 18, all correct in a hand check.
+- **Deleting one analysis.** `DELETE /api/v1/analyses/{id}` and the dashboard's "Delete analysis" remove one finished analysis and keep the upload, so superseded runs can be cleared; "Delete video" still removes everything.
+- **A lone "1" is never reported** as a shirt number: on real footage it was read from arms, goalposts and front views (5 of 7 wrong reads in a hand check). Goalkeepers wearing 1 stay unnumbered.
+- **Segments, not players.** The UI calls stable tracks "track segments" and explains that the same player starts a new segment after every camera cut and after a long occlusion. It shows separately the most segments seen in one analysed frame ("most on screen at once", `metrics.peak_visible_tracks`, also per shot), which counts players, referees and false detections and is usually below 22 because cameras rarely show the whole pitch. Neither number is presented as a count of players.
+- **Demo clips are single matches of at most 2 minutes.** Compilations and tributes are excluded from `scripts/fetch_demo_clips.py`: they mix matches, kits and players, which makes kit groups, shirt numbers and squad lists misleading. The Ronaldo tribute was removed and replaced by NK Nafta 1903's own highlights of one match (3-2 against Kaposvári Rákóczi, CC BY, licence reviewed on Commons), cut to its 1:45 of play; the Real Madrid-Juventus fan clips are cut to the 2 minutes that hold both wide shots of play. Real Madrid's "Ajax v Real Madrid 2019" clip was considered and rejected: it is behind-the-scenes footage with almost no play. Its earlier spot-check results stay in docs/EVALUATION.md as history.
 

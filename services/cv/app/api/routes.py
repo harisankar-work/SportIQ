@@ -231,6 +231,18 @@ def get_results(analysis_id: str, request: Request):
     return r
 
 
+@router.delete("/analyses/{analysis_id}")
+def delete_analysis(analysis_id: str, request: Request):
+    """Delete one analysis and its generated files. The uploaded video and its other analyses stay."""
+    repo, _ = _ctx(request)
+    outcome = repo.delete_analysis(analysis_id)
+    if outcome == "not_found":
+        raise HTTPException(404, "Analysis not found.")
+    if outcome == "running":
+        raise HTTPException(409, "The analysis is still queued or running. Cancel it first.")
+    return {"deleted": True, "analysis_id": analysis_id}
+
+
 @router.post("/analyses/{analysis_id}/cancel", response_model=AnalysisStatus)
 def cancel_analysis(analysis_id: str, request: Request):
     repo, _ = _ctx(request)
