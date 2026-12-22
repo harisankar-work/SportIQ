@@ -234,8 +234,9 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             by_shot: dict[str, dict[str, list]] = defaultdict(dict)
             for t in eligible_tracks:
                 by_shot[t.shot_id][t.track_id] = features.get(t.track_id, [])
-            per_shot = cluster_teams_by_shot(by_shot)
-            team = per_shot if per_shot.status == "resolved" else team
+            # Use its result either way: when it abstains, its reason says why (no shot separates,
+            # or shots disagree on the kit pair) and results keep the per-shot statuses.
+            team = cluster_teams_by_shot(by_shot)
     else:
         team = None
 

@@ -191,6 +191,30 @@ def test_per_shot_grouping_aligns_matching_shots_and_rejects_unrelated_kits():
     assert {r.shots["shot_kickoff"]["status"], r.shots["shot_press"]["status"]} == {"reference", "aligned"}
 
 
+def test_per_shot_grouping_abstains_when_two_shots_disagree_with_no_tiebreaker():
+    # Real-footage case: one ceremony shot and one kick-off shot, nothing else. The ceremony pair is
+    # more clearly separated, but nothing says which pair is the match kits, so neither is used.
+    rng = np.random.default_rng(14)
+    shots = {
+        "shot_ceremony": {**_shot_feats("c_grey", GREY_BIB, 6, rng), **_shot_feats("c_black", BLACK_COAT, 6, rng)},
+        "shot_kickoff": {**_shot_feats("k_white", WHITE_KIT, 5, rng), **_shot_feats("k_yellow", YELLOW_KIT, 5, rng)},
+    }
+    r = cluster_teams_by_shot(shots)
+    assert r.status == "unresolved" and r.method == "per_shot"
+    assert all(a == "unresolved" for a, _ in r.assignments.values())
+    assert {v["status"] for v in r.shots.values()} == {"conflicting"}
+    assert "different kit pairs" in r.reason
+
+
+def test_per_shot_grouping_resolves_one_clear_shot_or_agreeing_shots():
+    rng = np.random.default_rng(15)
+    one = {"shot_kickoff": {**_shot_feats("k_white", WHITE_KIT, 5, rng), **_shot_feats("k_yellow", YELLOW_KIT, 5, rng)}}
+    assert cluster_teams_by_shot(one).status == "resolved"
+    two = {**one, "shot_press": {**_shot_feats("p_white", WHITE_KIT, 4, rng), **_shot_feats("p_yellow", YELLOW_KIT, 4, rng)}}
+    r = cluster_teams_by_shot(two)
+    assert r.status == "resolved" and {v["status"] for v in r.shots.values()} == {"reference", "aligned"}
+
+
 def test_per_shot_grouping_abstains_when_no_shot_separates():
     rng = np.random.default_rng(12)
     shots = {"s1": {**_shot_feats("a", (100, 130, 130), 5, rng, 6), **_shot_feats("b", (104, 132, 128), 5, rng, 6)}}
@@ -202,3 +226,14 @@ def test_global_grouping_still_used_when_it_resolves():
     rng = np.random.default_rng(13)
     r = cluster_teams({**_shot_feats("w", WHITE_KIT, 5, rng), **_shot_feats("y", YELLOW_KIT, 5, rng)})
     assert r.status == "resolved" and r.method == "global"
+
+
+def test_broadcast_kit_legend_only_when_kits_resolved():
+    from app.pipeline.broadcast import BroadcastRenderer, team_palette
+
+    def renderer(status):
+        results = {"tracks": [], "shots": [], "metrics": {"team_activity": {"status": status}}}
+        return BroadcastRenderer(results, team_palette(None), (640, 360), (1280, 720), {})
+
+    assert renderer("resolved").kits_resolved
+    assert not renderer("unresolved").kits_resolved and not renderer("disabled").kits_resolved

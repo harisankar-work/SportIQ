@@ -2,13 +2,19 @@
 
 Three freely licensed clips are used for the real-footage spot check
 (docs/EVALUATION.md). This script downloads the original files from Wikimedia
-Commons, checks each one against the SHA-1 that Commons publishes, and rebuilds
-the exact demo videos:
+Commons, checks each one against the SHA-1 that Commons publishes, and builds
+the demo videos with the same steps used in the spot check:
 
   wc22_valencia.webm   2022 World Cup opening goal, used as is (22 s)
   rmj_joined.webm      12 Real Madrid-Juventus fan clips joined on their real
                        timeline (the camera recorded about 2 frames a second)
   ronaldo_3min.webm    Real Madrid's Ronaldo tribute, cut to 2:04-5:04
+
+The originals are byte-identical everywhere (checksums), but the re-encoded
+videos are not: the same frames and timing, with small pixel differences between
+OpenCV builds and runs. Detections, and so results, can differ a little from the
+spot check. A built video is reused on later runs (a .built.json stamp records
+its recipe and checksum); pass --rebuild to build it again.
 
 Nothing is committed: the output folder is git-ignored. Credits are written to
 CREDITS.md next to the videos. CC BY / CC BY-SA require crediting the authors
@@ -256,17 +262,53 @@ def cut(src: Path, out: Path, start: float, end: float) -> float:
     return n / fps
 
 
+RECIPE_VERSION = 1  # bump when a prepare step changes, so existing outputs are rebuilt
+
+
+def _recipe(clip: Clip) -> dict:
+    """Everything that determines a prepared video. OpenCV's version matters: encodes differ between builds."""
+    return {"recipe_version": RECIPE_VERSION, "prepare": clip.prepare, "cut": clip.cut, "size": OUT_SIZE,
+            "fps": OUT_FPS, "opencv": cv2.__version__, "sources": [s.sha1 for s in clip.sources]}
+
+
+def _stamp_path(out: Path) -> Path:
+    return out.with_name(out.name + ".built.json")
+
+
+def is_built(clip: Clip, out_dir: Path) -> bool:
+    """True if the prepared video exists, is unchanged, and was made by the current recipe."""
+    out = out_dir / f"{clip.key}.webm"
+    stamp = _stamp_path(out)
+    if not (out.exists() and stamp.exists()):
+        return False
+    try:
+        data = json.loads(stamp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (data.get("recipe") == json.loads(json.dumps(_recipe(clip)))
+            and data.get("size") == out.stat().st_size and data.get("sha1") == sha1_of(out))
+
+
 def prepare(clip: Clip, raw: list[Path], out_dir: Path) -> Path:
     out = out_dir / f"{clip.key}.webm"
-    if clip.prepare == "copy":
-        out.write_bytes(raw[0].read_bytes())
-    elif clip.prepare == "join_timed":
-        join_timed(raw, out)
-    elif clip.prepare == "cut":
-        assert clip.cut is not None
-        cut(raw[0], out, *clip.cut)
-    else:
-        raise ValueError(f"unknown prepare step {clip.prepare!r}")
+    stamp = _stamp_path(out)
+    stamp.unlink(missing_ok=True)  # an interrupted build must never look finished
+    tmp = out.with_name(out.stem + ".part.webm")
+    try:
+        if clip.prepare == "copy":
+            tmp.write_bytes(raw[0].read_bytes())
+        elif clip.prepare == "join_timed":
+            join_timed(raw, tmp)
+        elif clip.prepare == "cut":
+            assert clip.cut is not None
+            cut(raw[0], tmp, *clip.cut)
+        else:
+            raise ValueError(f"unknown prepare step {clip.prepare!r}")
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    stamp.write_text(json.dumps({"recipe": _recipe(clip), "size": out.stat().st_size, "sha1": sha1_of(out)}, indent=1),
+                     encoding="utf-8")
     return out
 
 
@@ -315,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"output folder (default {DEFAULT_OUT})")
     ap.add_argument("--only", choices=[c.key for c in CLIPS], action="append", help="prepare only these clips")
+    ap.add_argument("--rebuild", action="store_true", help="rebuild videos even if an up-to-date copy exists")
     ap.add_argument("--analyse", metavar="API_URL", help="upload each clip to this SportIQ API and start an analysis")
     args = ap.parse_args(argv)
 
@@ -334,11 +377,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nStopped: {exc}\nFiles already verified are kept; run the same command again later to resume.",
                   file=sys.stderr)
             return 1
-        out = prepare(c, raw, out_dir)
+        if not args.rebuild and is_built(c, out_dir):
+            out, action = out_dir / f"{c.key}.webm", "already built, kept"
+        else:
+            out, action = prepare(c, raw, out_dir), "wrote"
         cap = cv2.VideoCapture(str(out))
         secs = (cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0) / (cap.get(cv2.CAP_PROP_FPS) or OUT_FPS)
         cap.release()
-        print(f"  verified {len(raw)} file(s); wrote {out.name} ({secs:.0f} s, {out.stat().st_size / 1e6:.0f} MB)")
+        print(f"  verified {len(raw)} file(s); {action} {out.name} ({secs:.0f} s, {out.stat().st_size / 1e6:.0f} MB)")
         prepared.append((c, out))
     print(f"Credits: {write_credits(clips, out_dir)}")
 

@@ -105,14 +105,14 @@ Current results are in [docs/EVALUATION.md](docs/EVALUATION.md). They come from 
 
 ### Real-footage demo clips
 
-Three freely licensed real clips (a 2022 World Cup goal, Real Madrid–Juventus fan clips from 2013 and Real Madrid's Ronaldo tribute highlights) can be fetched from Wikimedia Commons and prepared exactly as in the spot check:
+Three freely licensed real clips (a 2022 World Cup goal, Real Madrid–Juventus fan clips from 2013 and Real Madrid's Ronaldo tribute highlights) can be fetched from Wikimedia Commons and prepared with the same steps as the spot check:
 
 ```bash
 services/cv/.venv/Scripts/python scripts/fetch_demo_clips.py                               # about 170 MB into data/demo_clips/
 services/cv/.venv/Scripts/python scripts/fetch_demo_clips.py --analyse http://localhost:8000  # also upload + start analyses
 ```
 
-Every file is checked against the SHA-1 that Commons publishes, and `data/demo_clips/CREDITS.md` lists authors and licences (CC BY 3.0, CC BY 4.0, CC BY-SA 3.0). The folder is git-ignored: the clips are never committed. Credit the authors if you publish anything made from them. The script only fetches these listed Commons files; it is not a general downloader and must never be pointed at YouTube.
+Every file is checked against the SHA-1 that Commons publishes. The re-encoded videos are not bit-identical to the spot-check copies, so results can differ a little. Built videos are reused on later runs (`--rebuild` forces a rebuild), and `data/demo_clips/CREDITS.md` lists authors and licences (CC BY 3.0, CC BY 4.0, CC BY-SA 3.0). The folder is git-ignored: the clips are never committed. Credit the authors if you publish anything made from them. The script only fetches these listed Commons files; it is not a general downloader and must never be pointed at YouTube.
 
 ## API (v1)
 

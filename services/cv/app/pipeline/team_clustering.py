@@ -129,8 +129,9 @@ def cluster_teams_by_shot(
 
     Whole-clip clustering fails when one shot is full of non-player kits (e.g.
     pre-match ceremony staff), even if every match shot has two clear kits.
-    Each shot is clustered with ``cluster_teams``. The shot with the clearest
-    kit pair that the most shots agree on sets the reference colours; every
+    Each shot is clustered with ``cluster_teams``. The kit pair that the most
+    shots agree on sets the reference colours (ties broken by separation only
+    when the tied shots show the same pair; otherwise it abstains); every
     other resolved shot is aligned to it (or swapped) only if its two centres clearly match the
     reference ones. Shots that cannot be aligned keep all tracks unresolved,
     so an unrelated pair of colours never becomes a "team".
@@ -163,6 +164,24 @@ def cluster_teams_by_shot(
         ref = resolved[sid].centres_lab
         return sum(align(r.centres_lab, ref) is not None for r in resolved.values()), resolved[sid].separation or 0.0
 
+    # If the best-supported kit pairs disagree with each other (e.g. one ceremony shot and one kick-off
+    # shot, neither confirmed by a third), there is no evidence for which pair is the match kits: abstain.
+    counts = {sid: support(sid)[0] for sid in resolved}
+    top = max(counts.values())
+    leaders = [sid for sid, n in counts.items() if n == top]
+    conflict = any(
+        align(resolved[a].centres_lab, resolved[b].centres_lab) is None
+        for i, a in enumerate(leaders) for b in leaders[i + 1:]
+    )
+    if conflict:
+        for sid in resolved:
+            shots[sid] = {"status": "conflicting", "separation": resolved[sid].separation}
+        return TeamResult(
+            "unresolved",
+            f"Kit colours were grouped per camera shot, but {len(leaders)} shots showed different kit pairs and no "
+            f"pair was confirmed by another shot, so it is unclear which pair are the teams' kits.",
+            {tid: ("unresolved", 0.0) for tid in all_tids}, method="per_shot", shots=shots,
+        )
     ref_id = max(resolved, key=support)
     ref = resolved[ref_id].centres_lab
     assignments: dict[str, tuple[str, float]] = {tid: ("unresolved", 0.0) for tid in all_tids}

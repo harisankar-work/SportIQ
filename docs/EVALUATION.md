@@ -69,7 +69,9 @@ New error seen after the change: at Champions League kick-off the referee's oran
 
 The synthetic evaluation above is unchanged by Amendment 5.
 
-To reproduce: `scripts/fetch_demo_clips.py --analyse http://localhost:8000` fetches and prepares the same three clips (verified against Commons' checksums) and starts an analysis of each. The hand checks themselves are not automated.
+To reproduce: `scripts/fetch_demo_clips.py --analyse http://localhost:8000` fetches and prepares the same three clips (originals verified against Commons' checksums) and starts an analysis of each. The hand checks themselves are not automated.
+
+**Re-encoding changes results.** A rebuilt Real Madrid–Juventus clip had the same 5,255 frames but pixels 2–7 levels off on average, and the detector kept 129 stable tracks instead of 170. The per-shot kit vote then flipped: only the ceremony shot and the kick-off shot resolved, they disagreed, and the clearer ceremony pair (white bibs) was used as the team kits. Amendment 6 makes this case abstain: re-analysing the same file, both shots are marked `conflicting`, every kit is `unresolved` and the limitation explains why; the shirt number (9) is unchanged. The World Cup and Ronaldo clips gave identical results after rebuilding. Small encoding differences moving a result this much is itself a finding: kit grouping on this footage is fragile.
 
 ## Methodology
 

@@ -1219,5 +1219,15 @@ Decided by the project owner, after manual pitch tagging was rejected as too muc
 Decided by the project owner after the first runs on real, freely licensed footage (docs/EVALUATION.md, "Real footage spot check").
 
 - **Shirt numbers need 4 agreeing frames, not 3** (`MIN_AGREEING_READS` in `jersey_numbers.py`). In the spot check, every wrong read had exactly 3 agreeing frames. Fewer numbers are reported; more of those reported are right.
-- **Kit grouping falls back to per-shot grouping.** Whole-clip grouping runs first and is kept when it resolves. When it abstains, each camera shot is grouped on its own, and shots are aligned to a reference shot: the one whose two kits the most other shots match, then the most clearly separated. Shots whose kits do not match the reference keep every track `unresolved`, so non-player groups (ceremony staff, ball boys) never become a "team". Results record `team_activity.method` (`global` | `per_shot`) and each shot's outcome (`reference`, `aligned`, `not_aligned`, `unresolved`, `insufficient_data`), and add a limitation when the fallback was used.
+- **Kit grouping falls back to per-shot grouping.** Whole-clip grouping runs first and is kept when it resolves. When it abstains, each camera shot is grouped on its own, and shots are aligned to a reference shot: the one whose two kits the most other shots match, then the most clearly separated. Shots whose kits do not match the reference keep every track `unresolved`, so non-player groups (ceremony staff, ball boys) never become a "team". Results record `team_activity.method` (`global` | `per_shot`) and each shot's outcome (`reference`, `aligned`, `not_aligned`, `unresolved`, `insufficient_data`; `conflicting` from Amendment 6), and add a limitation when the fallback was used.
 - Kit groups stay colour clusters, not named teams. Referees whose kit is close to one team's colour can still be grouped with that team.
+
+## Amendment 6 (22 Dec 2026): per-shot kit grouping abstains when shots disagree
+
+Decided by the project owner after a demo re-run picked a pre-match ceremony shot's colours as the team kits (docs/EVALUATION.md, "Re-encoding changes results").
+
+- In per-shot grouping, the reference kit pair must be the one most shots agree on. If the best-supported pairs disagree (for example one ceremony shot and one kick-off shot, neither confirmed by a third), the result is `unresolved`, every resolved shot is marked `conflicting`, and the reason says shots showed different kit pairs. Separation only breaks ties between shots that show the same pair.
+- One clearly separated shot on its own still resolves, as before.
+- When per-shot grouping abstains, its reason and per-shot statuses are kept in the results instead of the whole-clip reason.
+- The broadcast video shows the KIT A / KIT B legend only when kits are resolved; otherwise it shows "KITS UNRESOLVED", so the default colours never look like two teams.
+
