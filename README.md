@@ -28,6 +28,10 @@
 
 The browser fetches the data from StatsBomb's GitHub each time; SportIQ never stores, bundles or redistributes it. That follows the [StatsBomb Public Data User Agreement](https://github.com/statsbomb/open-data/blob/master/LICENSE.pdf): analysis and research only, no redistribution, no commercial use. **If you publish screenshots or analysis, credit StatsBomb with their logo** (from statsbomb.com/media-pack). StatsBomb also asks users to register at statsbomb.com/resource-centre. Logic lives in `apps/web/lib/statsbomb.ts`; its tests use hand-made events only.
 
+### Squad lists (team and player names you supply)
+
+On an analysis page, name the two kit groups and paste each squad ("9 Karim Benzema", one per line), or fill both from a StatsBomb match's lineups. A read shirt number then shows that player's name, but only when the kit groups were resolved and your list has the number, and the name is labelled as coming from your list. SportIQ never guesses names or recognises faces. Squad lists are kept only in your browser.
+
 ### Manual match tagging (YouTube)
 
 `/tag` takes a YouTube link and opens `/tag/<videoId>`: the video plays in YouTube's IFrame Player API (privacy-enhanced host), and keyboard shortcuts tag the current playback time. G goal, S shot, V save, H big chance, C corner, F foul, O offside, Y/R cards, U substitution, M key moment; A/B/N choose the side; digits add a shirt number; Space, ← and → control playback; Ctrl/⌘+Z undoes. Tags can be edited, nudged ±1 s and clicked on a timeline to seek. The page shows a running score and per-side counts and exports CSV or JSON. Tags are saved in the browser's local storage only; the server never receives them. Logic and validation live in `apps/web/lib/tags.ts`.

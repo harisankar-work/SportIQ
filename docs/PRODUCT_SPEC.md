@@ -1231,3 +1231,14 @@ Decided by the project owner after a demo re-run picked a pre-match ceremony sho
 - When per-shot grouping abstains, its reason and per-shot statuses are kept in the results instead of the whole-clip reason.
 - The broadcast video shows the KIT A / KIT B legend only when kits are resolved; otherwise it shows "KITS UNRESOLVED", so the default colours never look like two teams.
 
+## Amendment 7 (22 Dec 2026): user-supplied squad lists
+
+Decided by the project owner, who asked for team names, player names and numbers. This replaces Amendment 5's rule that shirt numbers are never mapped to names, within these limits:
+
+- **Names come only from the user.** For each analysis the user may name the two kit groups and give each a squad list (shirt number to name), typed or pasted, or filled from a StatsBomb open-data match's lineups that the user picks. SportIQ never guesses, searches for or infers names.
+- **A name is shown only when** the kit groups were resolved, a shirt number was read for a track in that kit group (the existing multi-frame rule), and the user's list for that kit has that number. Unresolved kits show a warning and no names; numbers not in the list say so. Every name is labelled as coming from the user's squad list.
+- **No recognition of people.** Face recognition and biometric identification stay out of scope; tracks without a readable number stay unnamed.
+- **Storage:** squad lists are kept only in the user's browser (localStorage, per analysis), like YouTube tags. They are not sent to the API, written into results, exports or the rendered video, or committed. StatsBomb lineups used this way are fetched by the browser and kept only there, never stored server-side.
+- A squad list describes one match. The UI says that compilations mix matches, so names there can be wrong.
+- Coverage is honest: in the spot check only a few players per clip had readable numbers (7 of 398 tracks in the Ronaldo clip), so most players stay unnamed.
+

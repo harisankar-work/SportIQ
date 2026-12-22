@@ -8,6 +8,8 @@ import { Card, InfoTip, QualityBadge, SectionTitle } from "../ui";
 import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
 import { BroadcastView } from "./BroadcastView";
 import { PitchCalibrator } from "./PitchCalibrator";
+import { SquadPanel } from "./SquadPanel";
+import { emptySquads, kitLabel, lookupName, normaliseSquads, storageKey as squadKey, type KitKey, type Squads } from "@/lib/squad";
 
 const SHOT_TYPE_LABEL: Record<string, string> = {
   wide: "Wide pitch view",
@@ -35,6 +37,27 @@ export function Dashboard({ results }: { results: Results }) {
   const team = m.team_activity;
   const palette = (team?.cluster_colors_hex ?? null) as Record<string, string> | null;
   const teamResolved = team?.status === "resolved";
+  // Squad lists live only in this browser (Amendment 7). Dashboard renders client-side after results load.
+  const [squads, setSquadsState] = useState<Squads>(() => {
+    if (typeof window === "undefined") return emptySquads();
+    try {
+      return normaliseSquads(JSON.parse(localStorage.getItem(squadKey(results.analysis_id)) ?? "null"));
+    } catch {
+      return emptySquads();
+    }
+  });
+  const setSquads = useCallback((s: Squads) => {
+    setSquadsState(s);
+    try {
+      localStorage.setItem(squadKey(results.analysis_id), JSON.stringify(s));
+    } catch {}
+  }, [results.analysis_id]);
+  const readNumbers = useMemo(() => {
+    const out: Record<KitKey, number[]> = { team_a: [], team_b: [] };
+    const v = m.jersey_numbers?.value as JerseyNumbersValue | null | undefined;
+    for (const g of v?.groups ?? []) if (g.kit_group === "team_a" || g.kit_group === "team_b") out[g.kit_group].push(g.number);
+    return out;
+  }, [m.jersey_numbers]);
 
   const goTo = useCallback((t: number, trackId: string | null = null) => {
     setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 }));
@@ -164,18 +187,22 @@ export function Dashboard({ results }: { results: Results }) {
           <Card>
             <SectionTitle aside={<QualityBadge quality={team?.quality} />}>Kit-colour groups</SectionTitle>
             {teamResolved && team?.value ? (
-              <TeamActivity value={team.value as Record<string, { tracked_appearances: number; observed_track_seconds: number }>} palette={palette} />
+              <TeamActivity value={team.value as Record<string, { tracked_appearances: number; observed_track_seconds: number }>} palette={palette} squads={squads} />
             ) : (
               <p className="text-sm text-muted">
                 {team?.status === "disabled" ? "Kit-colour grouping was turned off for this analysis." : `Unresolved. ${team?.reason ?? ""} SportIQ abstains rather than forcing a team assignment.`}
               </p>
             )}
-            <p className="mt-3 text-xs text-muted">Groups are colour clusters, not named teams. Referees and goalkeepers usually fall into “unresolved”.</p>
+            <p className="mt-3 text-xs text-muted">Groups are colour clusters. Team names come only from your squad lists below. Referees and goalkeepers usually fall into “unresolved”.</p>
           </Card>
         </div>
       </div>
 
-      <ShirtNumbers metric={m.jersey_numbers} tracks={results.tracks} palette={teamResolved ? palette : null} onSelect={goTo} />
+      <ShirtNumbers metric={m.jersey_numbers} tracks={results.tracks} palette={teamResolved ? palette : null} squads={squads} kitsResolved={teamResolved} onSelect={goTo} />
+
+      {m.jersey_numbers?.status !== "disabled" && (
+        <SquadPanel squads={squads} onChange={setSquads} kitsResolved={teamResolved} palette={teamResolved ? palette : null} readNumbers={readNumbers} />
+      )}
 
       <Card>
         <SectionTitle aside={<span className="text-xs text-muted">{stableTracks.length} stable tracks</span>}>Player appearances (shot-local tracks)</SectionTitle>
@@ -185,7 +212,7 @@ export function Dashboard({ results }: { results: Results }) {
           <>
             <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {(showAllTracks ? stableTracks : stableTracks.slice(0, 12)).map((t) => (
-                <TrackCard key={t.track_id} track={t} palette={teamResolved ? palette : null} active={highlight === t.track_id} onSelect={() => goTo(t.observations[0].timestamp_seconds, t.track_id)} />
+                <TrackCard key={t.track_id} track={t} palette={teamResolved ? palette : null} name={lookupName(t.team_cluster, t.jersey_number?.value, teamResolved, squads)} active={highlight === t.track_id} onSelect={() => goTo(t.observations[0].timestamp_seconds, t.track_id)} />
               ))}
             </ul>
             {stableTracks.length > 12 && (
@@ -299,7 +326,7 @@ function ShotTimeline({ shots, duration, time, onSeek }: { shots: Shot[]; durati
   );
 }
 
-function TeamActivity({ value, palette }: { value: Record<string, { tracked_appearances: number; observed_track_seconds: number }>; palette: Record<string, string> | null }) {
+function TeamActivity({ value, palette, squads }: { value: Record<string, { tracked_appearances: number; observed_track_seconds: number }>; palette: Record<string, string> | null; squads: Squads }) {
   const rows = Object.entries(value);
   const max = Math.max(1, ...rows.map(([, v]) => v.observed_track_seconds));
   return (
@@ -309,7 +336,7 @@ function TeamActivity({ value, palette }: { value: Record<string, { tracked_appe
           <div className="mb-1 flex justify-between text-xs">
             <span className="flex items-center gap-2">
               <span className="h-3 w-3 rounded-sm border border-line" style={{ background: teamColor(k, palette) }} />
-              {k === "unresolved" ? "Unresolved" : `Kit group ${k.slice(-1).toUpperCase()}`}
+              {kitLabel(k, squads)}
             </span>
             <span className="tabular text-muted">{v.tracked_appearances} appearances · {v.observed_track_seconds.toFixed(1)} track-seconds</span>
           </div>
@@ -322,12 +349,12 @@ function TeamActivity({ value, palette }: { value: Record<string, { tracked_appe
   );
 }
 
-const KIT_LABEL: Record<string, string> = { team_a: "Kit group A", team_b: "Kit group B" };
-
-function ShirtNumbers({ metric, tracks, palette, onSelect }: {
+function ShirtNumbers({ metric, tracks, palette, squads, kitsResolved, onSelect }: {
   metric: MetricValue | undefined;
   tracks: Track[];
   palette: Record<string, string> | null;
+  squads: Squads;
+  kitsResolved: boolean;
   onSelect: (t: number, trackId: string | null) => void;
 }) {
   if (!metric) return null;
@@ -362,6 +389,7 @@ function ShirtNumbers({ metric, tracks, palette, onSelect }: {
           <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {v.groups.map((g) => {
               const first = byId.get(g.track_ids[0]);
+              const who = lookupName(g.kit_group, g.number, kitsResolved, squads);
               return (
                 <li key={`${g.kit_group}-${g.number}`}>
                   <button
@@ -373,7 +401,9 @@ function ShirtNumbers({ metric, tracks, palette, onSelect }: {
                       {g.number}
                     </span>
                     <span className="text-xs">
-                      <span className="block font-medium text-text">#{g.number} · {KIT_LABEL[g.kit_group] ?? g.kit_group}</span>
+                      <span className="block font-medium text-text">#{g.number} · {kitLabel(g.kit_group, squads)}</span>
+                      {who.status === "named" && <span className="block text-text" title="From your squad list, matched by kit group and shirt number">{who.name} <span className="text-muted">(your squad list)</span></span>}
+                      {who.status === "not_in_squad" && <span className="block text-muted">Not in your squad list</span>}
                       <span className="block text-muted">
                         {g.shot_ids.length > 1 ? `Linked across ${g.shot_ids.length} shots` : "1 shot"} · {g.track_ids.length} track{g.track_ids.length > 1 ? "s" : ""} · {g.observed_seconds.toFixed(1)}s
                       </span>
@@ -389,12 +419,12 @@ function ShirtNumbers({ metric, tracks, palette, onSelect }: {
           )}
         </>
       )}
-      <p className="mt-3 text-xs text-muted">A shirt number is not a name or an identity. Numbers are only shown when several frames agree.</p>
+      <p className="mt-3 text-xs text-muted">Numbers are only shown when several frames agree. A name appears only when your squad list has that number for that kit group; SportIQ never recognises people.</p>
     </Card>
   );
 }
 
-function TrackCard({ track, palette, active, onSelect }: { track: Track; palette: Record<string, string> | null; active: boolean; onSelect: () => void }) {
+function TrackCard({ track, palette, name, active, onSelect }: { track: Track; palette: Record<string, string> | null; name: ReturnType<typeof lookupName>; active: boolean; onSelect: () => void }) {
   const c = teamColor(palette ? track.team_cluster : null, palette);
   return (
     <li>
@@ -410,6 +440,7 @@ function TrackCard({ track, palette, active, onSelect }: { track: Track; palette
                 #{track.jersey_number.value}
               </span>
             )}
+            {name.status === "named" && <span className="max-w-[9rem] truncate text-text" title={`${name.name}, from your squad list`}>{name.name}</span>}
             <span className="tabular text-muted">{track.observed_duration_seconds.toFixed(1)}s</span>
           </span>
         </span>
