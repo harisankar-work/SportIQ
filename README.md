@@ -124,6 +124,7 @@ Every file is checked against the SHA-1 that Commons publishes, and `data/demo_c
 | GET | `/api/v1/videos/{id}/stream` | Original upload (for the overlay player), while retained |
 | POST | `/api/v1/demo` | Register the synthetic demo clip as a video |
 | POST | `/api/v1/analyses` | Queue an analysis `{video_id, config}` |
+| GET | `/api/v1/analyses?limit=&offset=` | Recent analyses, newest first, with file name and duration (home page list). Lists every stored analysis: the service is single-user with no accounts |
 | GET | `/api/v1/analyses/{id}` | Job status (stage, honest progress, message) |
 | GET | `/api/v1/analyses/{id}/results` | Versioned result JSON (schema 1.0) |
 | POST | `/api/v1/analyses/{id}/cancel`, `/retry` | Cancel / re-run |

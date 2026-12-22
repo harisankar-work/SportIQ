@@ -1,4 +1,6 @@
 // Typed client for the SportIQ CV service (/api/v1). The API base URL is not a secret.
+import type { AnalysisList } from "./recent";
+
 export const API_BASE = (process.env.NEXT_PUBLIC_SPORTIQ_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
 export const apiUrl = (path: string | null | undefined) => (path ? `${API_BASE}${path}` : null);
@@ -212,6 +214,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ video_id, config }),
     }).then((r) => handle<{ analysis_id: string; status: string }>(r)),
+  listAnalyses: (limit = 8, offset = 0) =>
+    fetch(`${API_BASE}/api/v1/analyses?limit=${limit}&offset=${offset}`, { cache: "no-store" }).then((r) => handle<AnalysisList>(r)),
   status: (id: string) => fetch(`${API_BASE}/api/v1/analyses/${encodeURIComponent(id)}`, { cache: "no-store" }).then((r) => handle<AnalysisStatus>(r)),
   results: (id: string) => fetch(`${API_BASE}/api/v1/analyses/${encodeURIComponent(id)}/results`).then((r) => handle<Results>(r)),
   cancel: (id: string) => fetch(`${API_BASE}/api/v1/analyses/${encodeURIComponent(id)}/cancel`, { method: "POST" }).then((r) => handle<AnalysisStatus>(r)),

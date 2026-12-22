@@ -197,6 +197,17 @@ def create_analysis(body: AnalysisCreate, request: Request):
     return {"analysis_id": a["id"], "status": a["status"]}
 
 
+@router.get("/analyses")
+def list_analyses(request: Request, limit: int = 20, offset: int = 0):
+    """Recent analyses, newest first. Single-user local service: there are no accounts, so this lists every
+    stored analysis; a multi-user deployment would need per-user scoping before exposing it."""
+    if not (1 <= limit <= 100) or offset < 0:
+        raise HTTPException(400, "limit must be 1-100 and offset 0 or more.")
+    repo, _ = _ctx(request)
+    items, total = repo.list_analyses(limit, offset)
+    return {"analyses": items, "total": total, "limit": limit, "offset": offset}
+
+
 @router.get("/analyses/{analysis_id}", response_model=AnalysisStatus)
 def get_analysis(analysis_id: str, request: Request):
     repo, _ = _ctx(request)
