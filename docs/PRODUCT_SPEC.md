@@ -1,0 +1,1168 @@
+# SportIQ — Claude Code Build Handoff
+**Version:** 1.0  
+**Prepared:** 22 December 2026  
+**Status:** Product/technical specification for implementation  
+**Working name:** SportIQ (rename only if a better brand is selected)
+
+---
+
+## 0. Executive brief
+
+Build **SportIQ**, a web application that turns football match footage and highlights into an understandable visual analytics report.
+
+The core user journey is:
+
+1. Paste a YouTube URL or upload a local video.
+2. SportIQ validates the input and shows the video preview.
+3. The user starts an analysis.
+4. The system detects and tracks visible players, segments camera shots, identifies usable wide-pitch views, and calculates only metrics supported by the footage.
+5. The user receives an interactive report with annotated video, player movement trails, team activity maps, event markers, and a clear quality/coverage report.
+
+**Important product truth:** a YouTube URL can be accepted, validated, previewed through the official YouTube embed, and used to retrieve permitted metadata. It must NOT be downloaded, scraped, extracted with `yt-dlp`, reverse-engineered, or converted into frames through unofficial endpoints. YouTube's developer policies prohibit downloading/importing/caching audiovisual content without prior written approval. The YouTube IFrame Player API is for embedding/controlling playback, not providing a downloadable video file. See the policy and player documentation in §17.
+
+Therefore, implement two separate input paths:
+
+- **YouTube link mode:** paste URL → validate video ID → optional official metadata lookup → embed video → explain that automated CV analysis requires a video file/source the user is authorised to process.
+- **Video analysis mode:** upload a local MP4/MOV file (or later, provide an authorised direct media source) → run the CV pipeline.
+
+Do not market the MVP as “paste any YouTube link and automatically analyse it.” That is not a compliant or technically supported assumption.
+
+### Product positioning
+
+“Understand the game behind the highlights.”
+
+The product should feel fun and accessible to a football fan, while showing enough analytical depth to be credible to a product, business analytics, or computer vision reviewer.
+
+### Portfolio value
+
+SportIQ should demonstrate:
+- OpenCV and practical computer vision.
+- Object detection and multi-object tracking.
+- Video preprocessing and camera-shot segmentation.
+- Spatial mapping and data visualisation.
+- Analytical metric design and uncertainty communication.
+- A polished product experience, not merely a model demo.
+
+It should complement (not duplicate) existing portfolio work in feedback intelligence, optimisation, image effects, and consumer research.
+
+---
+
+## 1. Product principles and non-goals
+
+### Principles
+
+1. **Evidence before impressive numbers.** Never invent player statistics or display estimates as ground truth.
+2. **Graceful degradation.** If a clip has no usable wide shot, show what can be measured and explain what cannot.
+3. **Shot-aware tracking.** Track IDs are local to a continuous camera shot. Do not imply that track 7 in one shot is the same real player as track 7 after a cut.
+4. **Human-readable outputs.** A football fan should understand the dashboard without knowing computer vision.
+5. **Reproducible analysis.** Same input + same pipeline version/configuration should produce reproducible results within expected model/runtime variation.
+6. **Privacy by default.** No face recognition, biometric identification, or persistent identification of people.
+7. **Rights-aware input.** Only analyse files/sources the user has rights or permission to process.
+8. **Honest scope.** Highlights are incomplete samples of a match. Do not claim full-match statistics from highlights.
+
+### MVP non-goals
+
+Do NOT attempt in the first release:
+- Exact player identity recognition or shirt-number OCR.
+- Reliable possession percentage across arbitrary broadcast footage.
+- Reliable ball tracking for every frame.
+- Full tactical formation reconstruction from every camera angle.
+- Player speed in km/h without a calibrated field plane and frame-rate/geometry validation.
+- Injury prediction, player fitness, scouting grades, or performance rankings.
+- Face recognition or biometric matching.
+- Downloading/extracting YouTube video streams.
+- Live match analysis or real-time streaming.
+- Betting, gambling, or predictive match outcomes.
+
+---
+
+## 2. Scope and release plan
+
+### MVP — must ship
+
+- Responsive landing page and analysis workspace.
+- YouTube URL parser, validation, and official embed preview.
+- Local video upload with file validation and progress.
+- Analysis job creation, progress state, retry/error handling.
+- Video decoding and metadata extraction with FFmpeg/OpenCV.
+- Shot-boundary detection.
+- Person/player detection on sampled frames.
+- Multi-object tracking within each shot.
+- Track confidence and quality flags.
+- Team-colour grouping as an optional, reviewable estimate.
+- Image-space player activity maps.
+- Pitch-space heatmaps only for shots with successful pitch calibration.
+- Annotated video export or annotated preview clips.
+- Analytics dashboard with coverage and limitations.
+- Demo mode with a rights-cleared sample video.
+- Tests, documentation, and a repeatable evaluation report.
+
+### Release 1.1 — after MVP is stable
+
+- User-assisted team-colour selection.
+- Manual pitch-corner calibration for selected wide shots.
+- Shot-by-shot review and correction.
+- Timeline event markers (shot, goal, corner, free kick) only where a validated detector exists; otherwise user-labelled/manual markers.
+- CSV export of per-track observations and aggregate metrics.
+- PDF report export.
+- Compare two uploaded clips.
+
+### Later / research features
+
+- Ball detection and tracking.
+- Shot/goal event classification.
+- Pass and possession estimation.
+- Player role/formation estimates.
+- Jersey-number recognition.
+- Cross-camera player re-identification.
+- More advanced camera-motion compensation.
+- Official data-provider integrations, subject to licensing and terms.
+
+---
+
+## 3. User stories
+
+### Primary user: football fan
+
+- As a user, I can paste a YouTube link and see a valid preview so I know the app recognises the match.
+- As a user, I can upload a video I am authorised to analyse.
+- As a user, I can see analysis progress without the page freezing.
+- As a user, I can view player detections overlaid on the footage.
+- As a user, I can understand where players were most visible/active in the analysed footage.
+- As a user, I can see which parts of the clip were excluded and why.
+- As a user, I can download a report of supported metrics.
+
+### Secondary user: analyst/recruiter/reviewer
+
+- As a reviewer, I can inspect the pipeline version, model, thresholds, and evaluation methodology.
+- As a reviewer, I can distinguish measured values, estimates, and unavailable metrics.
+- As a reviewer, I can see evaluation results on held-out labelled footage.
+- As a reviewer, I can reproduce a demo analysis.
+
+---
+
+## 4. Input handling and YouTube behaviour
+
+### Supported input types
+
+**A. YouTube URL**
+- Accept `youtube.com/watch?v=...`, `youtu.be/...`, `youtube.com/shorts/...`, and supported embed URLs.
+- Parse only the video ID; reject malformed or non-YouTube domains.
+- Use the official IFrame Player embed for playback.
+- Optionally use YouTube Data API v3 for permitted public metadata (title, channel, duration, thumbnail) when a configured API key exists.
+- Do not scrape HTML or call undocumented endpoints.
+- Do not use `yt-dlp`, `youtube-dl`, `pytube`, browser cookies, signature deciphering, proxy extraction, or hidden media URLs.
+- Do not capture frames from the embedded player or use browser screen capture as a workaround.
+- Display a clear notice: “YouTube preview is available. To run computer-vision analysis, upload a copy you are authorised to process or provide an authorised direct video source.”
+- Keep the official YouTube player visible when displaying YouTube content. Follow current branding, playback, and API requirements.
+
+**B. Local file upload**
+- MVP supports MP4 and MOV; optionally WebM if FFmpeg build supports it.
+- Validate actual file signature/container, not only extension.
+- Suggested limits: 500 MB and 20 minutes for local development/demo; make configurable.
+- Reject corrupted files, unsupported codecs, zero-duration files, and files with no video stream.
+- Show duration, dimensions, frame rate, and file size before analysis.
+- Ask user to confirm they have permission to process the video.
+- Do not persist original video longer than necessary. Provide delete controls and a documented retention policy.
+
+**C. Authorised direct video source (future)**
+- Only implement if the source owner/provider explicitly permits download or frame processing.
+- Use a provider-specific adapter with explicit permission/configuration.
+- Never treat a YouTube watch URL as a direct video source.
+
+### URL parsing acceptance criteria
+
+- Accept standard watch, short, shorts, and embed URL forms.
+- Reject lookalike domains such as `youtube.com.evil.example`.
+- Reject unsupported live streams and playlists in MVP with a clear message.
+- Preserve timestamp query parameters only for preview start time; they do not grant access to video frames.
+- Sanitize URL and never execute user-supplied HTML.
+- Do not store API keys in client-side code.
+
+---
+
+## 5. Technical architecture
+
+### Recommended stack
+
+**Frontend**
+- Next.js (App Router) + TypeScript.
+- React.
+- Tailwind CSS.
+- shadcn/ui or an equivalent accessible component system.
+- Recharts for simple analytics charts.
+- Canvas/SVG overlay for bounding boxes and trails.
+- Official YouTube IFrame Player API for YouTube preview only.
+
+**Backend**
+- Python 3.11+.
+- FastAPI.
+- Pydantic schemas.
+- OpenCV (`opencv-python-headless`) for decoding, image processing, geometry, and visual overlays.
+- FFmpeg/ffprobe for media inspection and transcoding.
+- PyTorch for inference.
+- Detector abstraction so models can be swapped.
+- ByteTrack or another clearly licensed multi-object tracker.
+- NumPy, pandas, SciPy, scikit-learn.
+- Celery/RQ or a simple process worker for background jobs. For the first local MVP, a persistent worker process is acceptable; do not run long video inference inside a short-lived web request.
+
+**Storage**
+- Local filesystem for MVP video and generated artefacts.
+- SQLite for local development job metadata.
+- Design repository interfaces so PostgreSQL and object storage can be added later.
+- Do not add paid cloud services as a requirement.
+
+**Deployment**
+- Frontend may be deployed to Vercel.
+- CV processing should run in a Python worker/container, not in a Vercel Edge Function.
+- Keep the processing service deployable separately (Docker).
+- Provide local one-command development using Docker Compose or documented terminal commands.
+- Do not promise free production-scale GPU inference. CPU mode must work for the demo, with documented runtime trade-offs.
+
+### Architecture diagram
+
+```text
+Browser
+  |
+  |-- YouTube URL -----------------> URL parser + official metadata/embed
+  |                                  (preview only; no video extraction)
+  |
+  |-- Local authorised video -----> Upload API
+                                     |
+                                     v
+                               Media validation
+                                     |
+                                     v
+                               Analysis job queue
+                                     |
+                                     v
+                         Python CV processing worker
+                         - ffprobe / FFmpeg
+                         - shot segmentation
+                         - frame sampling
+                         - player detector
+                         - multi-object tracker
+                         - team-colour grouping
+                         - pitch calibration (optional)
+                         - metric aggregation
+                         - annotated video generation
+                                     |
+                                     v
+                             Results + artefacts
+                                     |
+                                     v
+                           Analytics dashboard
+```
+
+### Suggested repository structure
+
+```text
+sportiq/
+├── apps/
+│   └── web/
+│       ├── app/
+│       │   ├── page.tsx
+│       │   ├── analyse/page.tsx
+│       │   ├── analysis/[analysisId]/page.tsx
+│       │   └── api/                 # thin proxy routes only if needed
+│       ├── components/
+│       │   ├── upload/
+│       │   ├── youtube/
+│       │   ├── analysis/
+│       │   ├── charts/
+│       │   └── video/
+│       ├── lib/
+│       └── tests/
+├── services/
+│   └── cv/
+│       ├── app/
+│       │   ├── main.py
+│       │   ├── api/
+│       │   ├── schemas/
+│       │   ├── jobs/
+│       │   ├── pipeline/
+│       │   │   ├── media.py
+│       │   │   ├── sampling.py
+│       │   │   ├── shot_detection.py
+│       │   │   ├── detection.py
+│       │   │   ├── tracking.py
+│       │   │   ├── team_clustering.py
+│       │   │   ├── pitch_calibration.py
+│       │   │   ├── metrics.py
+│       │   │   └── annotation.py
+│       │   ├── models/
+│       │   ├── storage/
+│       │   └── config.py
+│       ├── tests/
+│       ├── Dockerfile
+│       └── requirements.txt
+├── data/
+│   ├── samples/                     # only redistributable/authorised samples
+│   ├── annotations/
+│   └── README.md
+├── docs/
+│   ├── PRODUCT_SPEC.md
+│   ├── MODEL_CARD.md
+│   ├── EVALUATION.md
+│   ├── DATA_SOURCES.md
+│   └── PRIVACY_AND_RIGHTS.md
+├── scripts/
+│   ├── evaluate_detector.py
+│   ├── evaluate_tracking.py
+│   ├── run_demo.py
+│   └── generate_sample_report.py
+├── docker-compose.yml
+├── .env.example
+├── README.md
+└── CLAUDE.md
+```
+
+Claude Code may adapt the exact tree if it documents the reason. Keep frontend and Python CV service clearly separated.
+
+---
+
+## 6. Computer vision pipeline
+
+### Pipeline overview
+
+1. **Media inspection**
+   - Use ffprobe to inspect duration, frame rate, width, height, codecs, and stream count.
+   - Decode with OpenCV/FFmpeg.
+   - Handle variable frame rate explicitly.
+   - Normalise timestamps to seconds using source presentation timestamps where possible.
+   - Create a low-resolution analysis proxy if needed; retain original only according to retention settings.
+
+2. **Frame sampling**
+   - Start at 5 FPS for player detection; make configurable.
+   - Tracking can interpolate between sampled frames only when justified; do not claim per-frame precision if detections are sparse.
+   - Preserve original timestamps.
+   - Add a higher-frequency mode for short event clips if performance permits.
+
+3. **Shot-boundary detection**
+   - Use frame-to-frame colour histogram distance and/or perceptual difference.
+   - Detect hard cuts first.
+   - Add a debounce/minimum-shot-duration rule to prevent noisy micro-shots.
+   - Mark possible replay/slow-motion sections as uncertain; do not assume every cut means a new phase of play.
+   - Reset tracking at a confirmed camera cut.
+   - Record shot start/end timestamps and quality flags.
+
+4. **Player/person detection**
+   - Start with a pretrained person detector.
+   - Filter detections by class and confidence.
+   - Apply non-maximum suppression as appropriate.
+   - Ignore tiny detections below a configurable pixel-area threshold.
+   - Keep raw detections for debugging.
+   - Model must be replaceable through an interface (`Detector.predict(frame)`).
+   - Review model code and weight licences before distribution. Do not assume model code, weights, and training data share the same licence.
+
+5. **Multi-object tracking**
+   - Use ByteTrack or another tracker with documented licence.
+   - Run per shot, not across camera cuts.
+   - Store track ID, frame timestamp, bounding box, detection confidence, and tracker confidence where available.
+   - Do not call track IDs player identities.
+   - Flag fragmented tracks, short tracks, and occlusion-heavy tracks.
+
+6. **Team-colour grouping**
+   - Crop upper-body/torso region from each person box, avoiding pitch/background.
+   - Convert crop to HSV or Lab.
+   - Mask low-saturation/very dark pixels if appropriate.
+   - Build robust colour features over several frames per track.
+   - Cluster into two dominant outfield colour groups only when separation is clear.
+   - Allow manual correction/selection in a later release.
+   - If kits overlap in colour or image quality is poor, label teams “unresolved”; never force a confident assignment.
+   - Referees/goalkeepers may be separate or unknown; do not assume only two clothing clusters.
+
+7. **Pitch mapping (optional in MVP, high-value in R1.1)**
+   - Only run on wide shots where enough pitch markings/corners are visible.
+   - Provide manual calibration: user marks four or more known pitch points; map them to a standard 105m × 68m pitch coordinate system (configurable).
+   - Compute a homography using OpenCV.
+   - Validate reprojection error and reject unstable calibration.
+   - Transform player footpoint (bottom-centre of bounding box) to pitch coordinates.
+   - Do not infer pitch-space positions from arbitrary close-ups.
+   - If calibration fails, use image-space zones and label the result accordingly.
+   - A single homography may not remain valid through camera movement/zoom; recalibrate per shot or use a robust camera-motion method later.
+
+8. **Metric aggregation**
+   - Aggregate only within valid shots and only over observed frames.
+   - Separate `observed_duration_seconds` from full clip duration.
+   - Use track confidence and coverage thresholds.
+   - Do not convert bounding-box movement into real-world speed unless calibration and camera-motion compensation are validated.
+   - Do not calculate match possession from highlight clips.
+
+9. **Annotation**
+   - Draw bounding boxes, shot-local track IDs, optional team colours, and timestamp.
+   - Use clear legends and confidence/quality indicators.
+   - Never label an unknown track as a named player.
+   - Export a short annotated preview and optionally a full annotated clip if runtime allows.
+
+### OpenCV components that must be genuinely used
+
+OpenCV must be central, not just imported:
+- Video decoding and frame processing.
+- Histogram-based shot-boundary signals.
+- HSV/Lab colour feature extraction.
+- Homography and perspective transforms.
+- Bounding-box drawing and overlays.
+- Heatmap accumulation and Gaussian blur.
+- Image resizing, cropping, and frame sampling.
+- Optional optical flow for camera-motion diagnostics.
+
+---
+
+## 7. Analytics definitions
+
+### MVP metrics
+
+**Clip coverage**
+- `analysed_seconds`: duration represented by processed frames.
+- `usable_shot_seconds`: duration in shots where detections pass quality criteria.
+- `coverage_ratio = usable_shot_seconds / clip_duration`.
+- Display as “usable footage coverage”, not match coverage.
+
+**Player appearances**
+- Count of distinct shot-local tracks.
+- Label as “tracked appearances”, not “players in the match”.
+- Show track duration and number of observed frames.
+
+**Player activity map**
+- Accumulate footpoint positions for each track or team.
+- For image-space maps, normalise positions to the shot frame and clearly label as “screen-space activity”.
+- For pitch-space maps, only show if homography passes quality checks.
+- Normalise heatmap by observation time to avoid over-representing long shots.
+- Do not interpret as complete player positioning across the match.
+
+**Movement trail**
+- Connect consecutive valid track positions within a shot.
+- Break trail at cuts, long gaps, or low-confidence detections.
+- Label as observed movement path, not exact physical path.
+
+**Team activity comparison**
+- Compare detected appearances/activity only for confidently assigned team-colour clusters.
+- Include unresolved observations in a separate category.
+- Do not infer team names from kit colours.
+
+**Shot timeline**
+- Show shot boundaries and usable/unusable sections.
+- Optional manually confirmed event labels.
+- Automated event classification is not an MVP promise.
+
+### Metrics explicitly excluded from MVP
+
+- Possession percentage.
+- Accurate pass count.
+- Player distance in metres.
+- Top speed.
+- Player ratings.
+- Expected goals (xG).
+- Tactical formation.
+- Accurate shot count across arbitrary highlights.
+
+These can be explored later only with a suitable dataset, validated model, and explicit confidence/limitations.
+
+---
+
+## 8. User interface and experience
+
+### Visual direction
+
+- Modern sports broadcast feel; dark navy/charcoal background with restrained lime or pitch-green accent.
+- High contrast and legible typography.
+- Avoid cluttered “AI dashboard” styling.
+- Use football pitch visuals only when spatial calibration supports them.
+- Responsive for mobile and desktop.
+- Keep accessibility: keyboard navigation, visible focus, reduced motion, labels, colour contrast.
+
+### Page 1 — Landing
+
+Headline: **“See the game behind the highlights.”**
+
+Subheading: “Turn football footage into player movement maps, visual breakdowns and match insights.”
+
+Primary input:
+- YouTube URL field.
+- “Preview video” action.
+- Secondary “Upload a video” action.
+- Small rights/analysis note near the input.
+
+Show a demo analysis with a rights-cleared sample clip.
+
+### Page 2 — Video preview / setup
+
+For YouTube:
+- Embedded official player.
+- Video title/channel/duration if official metadata is available.
+- Clear “Preview only” status.
+- CTA: “Upload an authorised video file to analyse.”
+
+For local upload:
+- Drag-and-drop zone.
+- File type/size validation.
+- Video preview.
+- Metadata summary.
+- Permission confirmation checkbox.
+- “Start analysis” button.
+
+### Page 3 — Processing state
+
+Show stages:
+1. Inspecting video.
+2. Detecting camera cuts.
+3. Detecting players.
+4. Tracking movement.
+5. Building visual report.
+
+Show progress from actual worker events; do not fake percentage progress. If exact percentage is unavailable, use stage-based progress.
+
+Allow cancel/retry. Handle refresh/reconnect.
+
+### Page 4 — Results dashboard
+
+Top summary cards:
+- Clip duration.
+- Usable footage coverage.
+- Tracked appearances.
+- Usable wide-shot duration.
+
+Main sections:
+- Annotated video player.
+- Shot timeline with usable/limited segments.
+- Team activity map (only if assignment is reliable).
+- Player appearance cards (shot-local tracks).
+- Movement trails.
+- Quality and limitations panel.
+- Export options.
+
+Every metric needs:
+- A short plain-language definition.
+- A tooltip describing its calculation.
+- A quality/coverage indicator.
+- “Not available” state rather than fabricated zero.
+
+### Quality labels
+
+Use plain labels:
+- **Good coverage:** enough clear observations for the displayed metric.
+- **Limited coverage:** partial or noisy observations; interpret cautiously.
+- **Unavailable:** required visual evidence is missing.
+
+Avoid claiming “95% accurate” unless a formal evaluation supports the claim.
+
+---
+
+## 9. API contract
+
+Use versioned endpoints.
+
+### YouTube preview
+
+`POST /api/v1/youtube/resolve`
+
+Request:
+```json
+{ "url": "https://www.youtube.com/watch?v=VIDEO_ID" }
+```
+
+Response:
+```json
+{
+  "valid": true,
+  "video_id": "VIDEO_ID",
+  "embed_url": "https://www.youtube.com/embed/VIDEO_ID",
+  "metadata": {
+    "title": null,
+    "channel_title": null,
+    "duration_seconds": null,
+    "thumbnail_url": null
+  },
+  "analysis_mode": "preview_only",
+  "message": "Upload an authorised video file to run computer-vision analysis."
+}
+```
+
+Metadata fields may be null if no official API configuration is available. Never scrape the page for metadata.
+
+### Upload
+
+`POST /api/v1/videos`
+
+- Multipart file upload.
+- Return `video_id`, metadata, and validation status.
+- Enforce size and duration limits server-side.
+- Use generated opaque IDs; do not expose filesystem paths.
+
+### Start analysis
+
+`POST /api/v1/analyses`
+
+Request:
+```json
+{
+  "video_id": "opaque-video-id",
+  "config": {
+    "sample_fps": 5,
+    "detector_confidence": 0.35,
+    "enable_team_clustering": true,
+    "enable_pitch_calibration": false
+  }
+}
+```
+
+Response:
+```json
+{
+  "analysis_id": "opaque-analysis-id",
+  "status": "queued"
+}
+```
+
+### Job status
+
+`GET /api/v1/analyses/{analysis_id}`
+
+Response:
+```json
+{
+  "analysis_id": "opaque-analysis-id",
+  "status": "processing",
+  "stage": "tracking",
+  "progress_percent": null,
+  "message": "Tracking detected people within each camera shot."
+}
+```
+
+Only return `progress_percent` if the worker can calculate it honestly.
+
+### Results
+
+`GET /api/v1/analyses/{analysis_id}/results`
+
+Return a versioned JSON result conforming to the schema in §10.
+
+### Cancel
+
+`POST /api/v1/analyses/{analysis_id}/cancel`
+
+### Delete
+
+`DELETE /api/v1/videos/{video_id}`
+
+Delete original file, derived files, and dependent results unless retention settings explicitly say otherwise.
+
+---
+
+## 10. Result data model
+
+Keep raw observations and aggregated metrics separate.
+
+Example:
+
+```json
+{
+  "schema_version": "1.0",
+  "pipeline_version": "0.1.0",
+  "source": {
+    "type": "uploaded_file",
+    "filename": "demo_match.mp4",
+    "duration_seconds": 180.2,
+    "width": 1920,
+    "height": 1080,
+    "fps": 25.0
+  },
+  "analysis": {
+    "status": "completed_with_limitations",
+    "sample_fps": 5,
+    "model_name": "configured-detector",
+    "model_version": "configured-version",
+    "started_at": "ISO-8601",
+    "completed_at": "ISO-8601"
+  },
+  "coverage": {
+    "analysed_seconds": 170.0,
+    "usable_shot_seconds": 92.0,
+    "coverage_ratio": 0.51
+  },
+  "shots": [
+    {
+      "shot_id": "shot_001",
+      "start_seconds": 0.0,
+      "end_seconds": 12.4,
+      "shot_type": "wide_or_unknown",
+      "tracking_reset": true,
+      "quality": "good",
+      "pitch_calibration": {
+        "status": "not_attempted",
+        "reprojection_error": null
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "track_id": "shot_001_track_03",
+      "shot_id": "shot_001",
+      "team_cluster": "team_a",
+      "team_confidence": 0.72,
+      "observed_duration_seconds": 4.8,
+      "observed_frames": 24,
+      "mean_detection_confidence": 0.81,
+      "observations": [
+        {
+          "timestamp_seconds": 1.2,
+          "bbox_xyxy": [100, 120, 160, 330],
+          "footpoint_image_xy": [130, 330],
+          "pitch_xy_m": null,
+          "confidence": 0.84
+        }
+      ]
+    }
+  ],
+  "metrics": {
+    "tracked_appearances": 18,
+    "team_activity": null,
+    "possession_percentage": {
+      "value": null,
+      "status": "not_supported_by_highlights"
+    }
+  },
+  "limitations": [
+    "Track IDs are local to camera shots and do not identify real players.",
+    "Only 51% of the clip duration met the usable-footage criteria."
+  ],
+  "artifacts": {
+    "annotated_preview_url": "/api/v1/artifacts/opaque-id",
+    "heatmap_urls": []
+  }
+}
+```
+
+This is a schema illustration, not sample performance data. Never use these numbers as a benchmark or default result.
+
+---
+
+## 11. Data sources and evaluation
+
+### Candidate datasets
+
+Use datasets only after checking their current access terms, licence, permitted use, and redistribution rules.
+
+- **SoccerNet:** https://www.soccer-net.org/ — football video understanding benchmarks and annotations. Check the terms for each task/dataset before downloading or publishing samples.
+- **Metrica Sports sample data:** https://github.com/metrica-sports/sample-data — useful sample tracking data for understanding pitch coordinates and validating spatial visualisation; verify what video and tracking files are included.
+- **Roboflow Universe:** https://universe.roboflow.com/ — search for football player/ball detection datasets. Check each dataset's licence and annotation quality independently.
+- **StatsBomb Open Data:** https://github.com/statsbomb/open-data — event data, not a substitute for video frame annotations. Useful later for event-data visualisation only when the match/video correspondence and terms permit.
+
+Do not assume all datasets are fully open or redistributable. Keep a `DATA_SOURCES.md` with source URL, retrieval date, licence/terms, permitted use, fields, and known limitations.
+
+### Evaluation design
+
+Create separate held-out evaluation sets for:
+- Player detection.
+- Tracking.
+- Shot-boundary detection.
+- Team-colour assignment.
+- Pitch calibration.
+
+Avoid random frame splits from the same clip across train/test because near-duplicate frames cause leakage. Split by match/video source.
+
+### Detection metrics
+
+Report:
+- Precision.
+- Recall.
+- F1 at a declared confidence threshold.
+- mAP@0.5 and/or mAP@0.5:0.95 if the annotation format and evaluator support it.
+- Per-class results where relevant.
+- Results by shot type/visibility conditions.
+
+### Tracking metrics
+
+Use a recognised tracking evaluator where annotations support it:
+- HOTA.
+- IDF1.
+- MOTA.
+- ID switches.
+- Mostly tracked / mostly lost tracks.
+
+Do not calculate tracking metrics from detection-only labels.
+
+### Shot detection metrics
+
+- Precision/recall/F1 for cut detection within a declared temporal tolerance.
+- False cuts per minute.
+- Missed cuts.
+- Include examples of hard cuts, replays, fades, and camera movement.
+
+### Team-colour evaluation
+
+- Label a sample of visible player crops.
+- Report accuracy/F1 only on labelled crops with a clear team label.
+- Report abstention/unresolved rate separately.
+- Do not count unknown/ambiguous as a forced prediction.
+
+### Calibration evaluation
+
+- Report reprojection error in image pixels or mapped pitch units.
+- Validate on known pitch points not used to fit the homography.
+- Reject calibration if error exceeds a documented threshold.
+- Evaluate across several camera views, not just one static example.
+
+### Product-level quality
+
+Report:
+- Percentage of clip duration usable.
+- Percentage of detections that produce stable tracks.
+- Median processing time per minute of source video on stated hardware.
+- Failure categories and representative examples.
+- Runtime and memory consumption.
+
+All reported performance figures must come from scripts and saved evaluation artefacts. No invented accuracy claims.
+
+---
+
+## 12. Test plan and acceptance criteria
+
+### Unit tests
+
+- YouTube URL parser accepts supported URL forms and rejects malicious/lookalike domains.
+- Media validator checks actual file/container and size/duration.
+- Timestamp conversion is correct for constant and variable frame rate files.
+- Shot segmentation respects minimum shot duration and debounce.
+- Tracker resets at shot boundaries.
+- Bounding-box/footpoint coordinate calculations are correct.
+- Team clustering can return “unknown”.
+- Homography maps calibration points within tolerance and rejects degenerate input.
+- Heatmap normalisation is stable.
+- Metrics return null/unavailable when coverage is insufficient.
+- Delete endpoint removes all associated artefacts.
+
+### Integration tests
+
+- Upload → job creation → processing → result retrieval.
+- Worker failure → job marked failed with useful message.
+- Cancel job → processing stops safely.
+- Refresh browser during processing → status reconnects.
+- Re-run same clip/config → stable result schema and comparable metrics.
+- YouTube URL → embed preview works; no video extraction is attempted.
+- Unsupported video → useful error message.
+
+### Browser tests
+
+- Landing page responsive.
+- YouTube URL form and embed.
+- Upload drag/drop and file picker.
+- Processing status and error state.
+- Results dashboard with good/limited/unavailable states.
+- Keyboard and screen-reader labels.
+- Mobile layout at 320px and 390px widths.
+- No broken charts when metrics are null.
+
+### MVP release gates
+
+Do not call MVP complete until:
+- All core paths pass automated tests.
+- At least one redistributable/authorised demo video is included or clearly documented.
+- Detector and tracker evaluation reports are generated on held-out footage.
+- A YouTube URL never triggers media download or extraction.
+- Every displayed metric has a documented definition.
+- Results clearly disclose clip coverage and limitations.
+- No secrets/API keys are committed.
+- README setup works on a clean machine.
+
+---
+
+## 13. Performance and hardware
+
+Target a developer-friendly CPU-first MVP. Do not require a GPU.
+
+- Use FFmpeg to create analysis proxies when source resolution is unnecessarily large.
+- Sample frames rather than infer on every source frame.
+- Batch detector inference where memory allows.
+- Use configurable frame sampling and image size.
+- Cache derived frames/observations per analysis job, not across users without a clear retention/rights policy.
+- Stream job progress from worker state (polling is acceptable initially).
+- Add cancellation and cleanup.
+- Document runtime on a known CPU machine.
+- Avoid making latency promises until measured.
+
+Potential config:
+```env
+SPORTIQ_MAX_UPLOAD_MB=500
+SPORTIQ_MAX_DURATION_SECONDS=1200
+SPORTIQ_SAMPLE_FPS=5
+SPORTIQ_DETECTOR_CONFIDENCE=0.35
+SPORTIQ_ANALYSIS_WIDTH=1280
+SPORTIQ_KEEP_ORIGINAL_HOURS=24
+SPORTIQ_KEEP_RESULTS_DAYS=7
+YOUTUBE_DATA_API_KEY=
+DATABASE_URL=sqlite:///./sportiq.db
+```
+
+Use environment-specific config and validate it at startup. Do not put secrets in `NEXT_PUBLIC_*` variables.
+
+---
+
+## 14. Security, privacy, and content rights
+
+- Treat all uploaded media as untrusted input.
+- Validate file type, size, duration, codecs, and decoded frame dimensions.
+- Run FFmpeg in a constrained worker/container; do not interpolate user strings into shell commands.
+- Generate opaque filenames; never use the original filename as a filesystem path.
+- Prevent path traversal and arbitrary URL fetching (SSRF).
+- Restrict remote URL fetching to a future allow-listed provider adapter; do not build a generic URL downloader.
+- Do not execute embedded subtitles, scripts, or metadata.
+- Set upload quotas and rate limits.
+- Keep API keys server-side.
+- Delete original files and derivatives according to retention settings.
+- Provide user delete controls.
+- Avoid facial recognition, identity inference, and persistent re-identification.
+- Do not score workers/players as people; this is a clip-analysis tool, not a surveillance or employment decision system.
+- For YouTube API usage, link YouTube Terms and Google Privacy Policy and maintain a privacy policy describing API data usage as required by current policies.
+- Use only footage the user has rights or permission to process. A public YouTube video is not automatically permission to download or transform it.
+
+---
+
+## 15. Environment setup and developer commands
+
+The exact package manager can be chosen by Claude Code, but pin dependencies and provide lockfiles.
+
+Expected local workflow:
+
+```bash
+# 1. Install dependencies
+# frontend
+cd apps/web
+npm install
+
+# Python CV service
+cd ../../services/cv
+python -m venv .venv
+# activate the virtual environment for your OS
+pip install -r requirements.txt
+
+# 2. Start local services (or use Docker Compose)
+# terminal 1
+uvicorn app.main:app --reload --port 8000
+
+# terminal 2
+cd apps/web
+npm run dev
+```
+
+Provide:
+- `.env.example`
+- `README.md` with Windows PowerShell and macOS/Linux instructions.
+- `docker-compose.yml` if it makes local setup more reliable.
+- Health endpoints for frontend/backend/worker.
+- A script that runs a complete demo analysis.
+
+---
+
+## 16. Claude Code implementation instructions
+
+### Working rules
+
+Claude Code must:
+- Inspect the repository before changing anything.
+- If the repository already contains code, understand its stack and preserve working conventions.
+- Create a short implementation plan before coding.
+- Implement in small vertical slices.
+- Run tests after each slice.
+- Avoid adding unnecessary dependencies.
+- Check licences before adding models, weights, datasets, or copied code.
+- Never add YouTube downloading/extraction tools.
+- Never invent analytics when model output is absent.
+- Never claim tests passed unless actually run.
+- Keep docs updated.
+- Ask before destructive changes or paid service integrations.
+- Do not commit secrets, datasets with unclear licences, or large model weights.
+
+### Phase 0 — repository discovery
+
+1. Inspect all files, package manifests, README, git status, and existing tests.
+2. Summarise existing architecture and any reusable components.
+3. Propose the smallest safe implementation plan.
+4. Create/update `CLAUDE.md` with project rules.
+5. Do not overwrite existing files blindly.
+
+### Phase 1 — app shell and compliant input flow
+
+Build:
+- Landing page.
+- YouTube URL parser and validation.
+- Official embed preview.
+- Upload flow and permission confirmation.
+- Backend health endpoint.
+- Upload validation and metadata extraction.
+- Clear distinction between preview-only YouTube links and analysable uploaded files.
+
+Acceptance:
+- YouTube links preview correctly but never trigger a download.
+- Local video uploads validate and show metadata.
+- Invalid input produces useful errors.
+
+### Phase 2 — asynchronous analysis skeleton
+
+Build:
+- Analysis job model and lifecycle.
+- Background worker.
+- Status endpoint.
+- Cancellation and retry.
+- Local artefact storage.
+- Frontend processing state.
+
+Acceptance:
+- Job survives page refresh.
+- Worker failure is visible.
+- No long-running CV process blocks the API request.
+
+### Phase 3 — CV baseline
+
+Build:
+- Video frame sampling.
+- Shot segmentation.
+- Person detection.
+- Shot-local tracking.
+- Annotated preview.
+- Raw observations saved in result schema.
+
+Acceptance:
+- Test on a short, rights-cleared football clip.
+- Tracking resets on cuts.
+- IDs are explicitly shot-local.
+- Detector/tracker metrics are reported on held-out labelled data.
+
+### Phase 4 — analytics
+
+Build:
+- Coverage calculation.
+- Tracked appearances.
+- Screen-space activity maps.
+- Team-colour clustering with unknown/abstain option.
+- Optional pitch calibration behind a feature flag.
+- Quality/limitations panel.
+
+Acceptance:
+- Dashboard displays unavailable states correctly.
+- No unsupported possession, speed, pass, or player-rating metrics.
+
+### Phase 5 — product polish
+
+Build:
+- Annotated video viewer.
+- Shot timeline.
+- Heatmaps.
+- Export.
+- Responsive design.
+- Accessibility.
+- Demo mode.
+- README, model card, evaluation, and privacy docs.
+
+Acceptance:
+- End-to-end browser tests pass.
+- Demo can be reproduced from a clean setup.
+- All product claims match measured capabilities.
+
+### Phase 6 — independent QA and release
+
+Run:
+- Unit/integration/browser test suites.
+- Security checks for uploads and remote URL handling.
+- Responsive sweep.
+- Performance benchmark.
+- Dataset/licence audit.
+- Manual review of a variety of clips: wide shot, close-up, replay, crowd, low resolution, heavy occlusion, camera pan, and fast cut.
+
+Publish a release report with:
+- What works.
+- What does not work.
+- Evaluation results and test set.
+- Known limitations.
+- Runtime/hardware.
+- Exact model and dependency versions.
+
+---
+
+## 17. Official references
+
+### YouTube
+
+- YouTube API Services Developer Policies: https://developers.google.com/youtube/terms/developer-policies
+  - Policy section on audiovisual content says API clients must not download, import, back up, cache, or store copies of YouTube audiovisual content without prior written approval.
+- YouTube IFrame Player API / embed parameters: https://developers.google.com/youtube/player_parameters
+  - Supports embedding and controlling playback; it is not a media-file download API.
+- YouTube Data API `videos.list`: https://developers.google.com/youtube/v3/docs/videos/list
+  - Use for permitted metadata retrieval, not video-frame extraction.
+- YouTube Terms of Service: https://www.youtube.com/t/terms
+
+### Computer vision / data
+
+- SoccerNet: https://www.soccer-net.org/
+- Metrica Sports sample data: https://github.com/metrica-sports/sample-data
+- Roboflow Universe: https://universe.roboflow.com/
+- StatsBomb Open Data: https://github.com/statsbomb/open-data
+
+Before using a model/dataset, check the exact current licence and attribution requirements. A dataset appearing on a public website does not automatically mean it is safe to redistribute or use commercially.
+
+---
+
+## 18. Definition of done
+
+SportIQ MVP is done when a user can:
+
+1. Open the website and understand what it does.
+2. Paste a YouTube URL and preview the video through the official player.
+3. Understand why the YouTube link alone cannot be processed into frames by this app.
+4. Upload a video they are authorised to analyse.
+5. Run an asynchronous analysis.
+6. See detections and shot-local tracks overlaid on the video.
+7. View activity maps and metrics that are supported by the footage.
+8. See coverage, confidence/quality, and limitations.
+9. Export a report.
+10. Reproduce the demo and inspect the evaluation methodology.
+
+**The goal is not to show the largest number of metrics. The goal is to make a small set of trustworthy visual insights feel clear, useful, and impressive.**
+
+---
+
+## 19. First Claude Code prompt
+
+Copy the following prompt into Claude Code after opening the target repository:
+
+> You are the lead engineer for SportIQ. Read `docs/PRODUCT_SPEC.md` completely before implementation. First inspect the existing repository, git status, current stack, package manifests, tests, and deployment setup. Do not overwrite existing work.
+>
+> SportIQ is a football highlights analytics web app. It supports YouTube URL preview through the official YouTube embed and local upload of video the user is authorised to process. **Do not download or extract YouTube audiovisual content. Do not use yt-dlp, youtube-dl, pytube, hidden endpoints, browser cookies, signature deciphering, or screen capture.** A YouTube link is preview-only; CV analysis requires a local upload or an explicitly authorised direct media source.
+>
+> Build in phases, starting with Phase 0 and Phase 1 in the product spec. Before coding, return:
+> 1. A concise repository assessment.
+> 2. A proposed architecture that fits the current repo.
+> 3. A phased task list.
+> 4. Risks, dependency/licence checks, and any assumptions.
+>
+> Then implement only the first vertical slice. Add tests, run them, report exact commands and outcomes, and update documentation. Do not claim a feature works unless it has been tested. Do not fabricate CV metrics. Keep the code modular so the detector, tracker, storage, and worker can be replaced independently.
+>
+> Follow the product spec's privacy, rights, evaluation, and accuracy rules. Prefer a reliable, well-tested MVP over a broad but unreliable feature set.
+
+---
+
+## 20. Decision log and open questions
+
+### Decisions made for this handoff
+
+- Product is a football highlights analytics platform.
+- Working name: SportIQ.
+- YouTube URL is a first-class input for preview and metadata.
+- YouTube URL alone is not treated as permission or a supported source for extracting video frames.
+- Local authorised video upload is the reliable MVP path for computer vision.
+- OpenCV is a core part of the pipeline.
+- MVP prioritises player detection, shot-local tracking, activity maps, coverage, and annotated video.
+- Possession, ball tracking, player identity, and advanced event analytics are deferred.
+- Accuracy and honest limitations take priority over feature count.
+
+### Open questions to resolve during implementation
+
+- Final product name and visual identity.
+- Exact detector and tracker after licence/performance review.
+- Whether to use SQLite or PostgreSQL beyond local development.
+- Whether the first public deployment will use a local demo worker or a separately hosted processing service.
+- Which redistributable/authorised sample footage will be included.
+- Whether pitch calibration belongs in MVP or the first follow-up release.
+
+Do not block the first vertical slice on these questions. Choose reversible defaults, document them, and revisit with evidence.

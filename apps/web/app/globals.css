@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #070d1a;
+  --color-navy: #0b1324;
+  --color-panel: #111b30;
+  --color-panel-2: #16223b;
+  --color-line: #233150;
+  --color-text: #e8eef9;
+  --color-muted: #93a3c0;
+  --color-lime: #c4f141;
+  --color-lime-dim: #9cc42a;
+  --color-good: #4ade80;
+  --color-limited: #fbbf24;
+  --color-unavail: #94a3b8;
+  --color-danger: #f87171;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: radial-gradient(1200px 600px at 80% -10%, #15274a 0%, transparent 60%), var(--color-navy);
+  color: var(--color-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-lime);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body {
+    background: #fff;
+    color: #000;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-plain {
+    background: #fff !important;
+    color: #000 !important;
+    border-color: #ccc !important;
+  }
+}

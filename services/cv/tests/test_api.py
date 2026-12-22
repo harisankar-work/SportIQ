@@ -1,0 +1,167 @@
+"""Integration tests: upload -> job -> worker -> results, plus cancel/delete/retry."""
+
+import urllib.request
+from dataclasses import replace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import load_settings
+from app.main import create_app
+from app.worker import process_one
+
+
+@pytest.fixture
+def client(tmp_path):
+    settings = replace(load_settings(), data_dir=tmp_path, embedded_worker=False)
+    app = create_app(settings)
+    with TestClient(app) as c:
+        c.repo = app.state.repo
+        c.settings = settings
+        yield c
+
+
+def upload(client, path, confirm=True):
+    with open(path, "rb") as fh:
+        return client.post(
+            "/api/v1/videos",
+            files={"file": ("match clip.webm", fh, "video/webm")},
+            data={"confirm_rights": "true" if confirm else "false"},
+        )
+
+
+def test_health(client):
+    r = client.get("/health").json()
+    assert r["status"] == "ok" and r["opencv_version"]
+
+
+def test_youtube_resolve_never_downloads(client, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("YouTube resolve attempted a network fetch")
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    r = client.post("/api/v1/youtube/resolve", json={"url": "https://youtu.be/dQw4w9WgXcQ?t=30"}).json()
+    assert r["valid"] and r["analysis_mode"] == "preview_only"
+    assert r["embed_url"] == "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=30"
+    assert "authorised" in r["message"]
+    bad = client.post("/api/v1/youtube/resolve", json={"url": "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ"}).json()
+    assert bad["valid"] is False
+    # Nothing was written to disk for the YouTube link.
+    assert not any(client.repo.videos_dir.iterdir())
+
+
+def test_upload_requires_rights_confirmation(client, short_clip):
+    assert upload(client, short_clip, confirm=False).status_code == 400
+
+
+def test_upload_rejects_non_video(client, tmp_path):
+    p = tmp_path / "evil.mp4"
+    p.write_bytes(b"#!/bin/sh\nrm -rf /\n" * 20)
+    r = upload(client, p)
+    assert r.status_code == 415
+    assert not any(client.repo.videos_dir.iterdir())
+
+
+def test_upload_enforces_size_limit(client, short_clip):
+    client.app.state.settings = replace(client.settings, max_upload_mb=1)
+    assert upload(client, short_clip).status_code == 413
+    assert not any(client.repo.videos_dir.iterdir())
+
+
+def test_full_analysis_flow_and_delete(client, short_clip):
+    r = upload(client, short_clip)
+    assert r.status_code == 201, r.text
+    v = r.json()
+    assert "/" not in v["video_id"] and "\\" not in v["video_id"]
+    assert v["metadata"]["width"] == 1280
+
+    a = client.post("/api/v1/analyses", json={"video_id": v["video_id"], "config": {"sample_fps": 5}}).json()
+    assert a["status"] == "queued"
+    st = client.get(f"/api/v1/analyses/{a['analysis_id']}").json()
+    assert st["status"] == "queued" and st["progress_percent"] is None
+    assert client.get(f"/api/v1/analyses/{a['analysis_id']}/results").status_code == 409
+
+    assert process_one(client.repo, client.app.state.settings)  # the worker, run synchronously
+    st = client.get(f"/api/v1/analyses/{a['analysis_id']}").json()
+    assert st["status"] in {"completed", "completed_with_limitations"}, st
+
+    res = client.get(f"/api/v1/analyses/{a['analysis_id']}/results").json()
+    assert res["schema_version"] == "1.0"
+    assert len(res["shots"]) == 1 and res["shots"][0]["shot_type"] == "wide"
+    assert res["metrics"]["tracked_appearances"]["value"] > 0
+    assert res["metrics"]["possession_percentage"]["value"] is None
+    assert res["metrics"]["top_speed_kmh"]["value"] is None
+    assert any("shot-local" in lim or "local to camera shots" in lim for lim in res["limitations"])
+    for t in res["tracks"]:
+        assert t["track_id"].startswith(t["shot_id"] + "_track_")
+        for o in t["observations"]:
+            x1, y1, x2, y2 = o["bbox_xyxy"]
+            assert o["footpoint_image_xy"] == [pytest.approx((x1 + x2) / 2, abs=0.2), pytest.approx(y2, abs=0.2)]
+            assert o["pitch_xy_m"] is None  # no calibration supplied
+
+    for url in [res["artifacts"]["annotated_preview_url"], res["artifacts"]["observations_csv_url"],
+                res["artifacts"]["heatmap_urls"][0]["url"], res["shots"][0]["thumbnail"]]:
+        assert client.get(url).status_code == 200, url
+
+    # Path traversal through the artifact endpoint is refused.
+    assert client.get(f"/api/v1/artifacts/{a['analysis_id']}/..%2F..%2Fsportiq.db").status_code == 404
+
+    # Delete removes original, derived files and results.
+    assert client.delete(f"/api/v1/videos/{v['video_id']}").status_code == 200
+    assert not (client.repo.videos_dir / v["video_id"]).exists()
+    assert not (client.repo.analyses_dir / a["analysis_id"]).exists()
+    assert client.get(f"/api/v1/analyses/{a['analysis_id']}").status_code == 404
+
+
+def test_cancel_queued_and_retry(client, short_clip):
+    v = upload(client, short_clip).json()
+    a = client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()
+    st = client.post(f"/api/v1/analyses/{a['analysis_id']}/cancel").json()
+    assert st["status"] == "cancelled"
+    assert process_one(client.repo, client.app.state.settings) is False  # nothing to run
+    retry = client.post(f"/api/v1/analyses/{a['analysis_id']}/retry")
+    assert retry.status_code == 201
+    assert client.get(f"/api/v1/analyses/{retry.json()['analysis_id']}").json()["status"] == "queued"
+
+
+def test_cancel_during_processing_stops_safely(client, short_clip, monkeypatch):
+    v = upload(client, short_clip).json()
+    a = client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()
+    import app.pipeline.runner as runner
+
+    real = runner.sample_frames
+
+    def cancelling(*args, **kw):
+        for i, f in enumerate(real(*args, **kw)):
+            if i == 3:
+                client.post(f"/api/v1/analyses/{a['analysis_id']}/cancel")
+            yield f
+
+    monkeypatch.setattr(runner, "sample_frames", cancelling)
+    process_one(client.repo, client.app.state.settings)
+    assert client.get(f"/api/v1/analyses/{a['analysis_id']}").json()["status"] == "cancelled"
+
+
+def test_worker_failure_is_visible(client, short_clip, monkeypatch):
+    v = upload(client, short_clip).json()
+    a = client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()
+    import app.pipeline.runner as runner
+
+    def broken(*a, **k):
+        raise RuntimeError("detector crashed")
+
+    monkeypatch.setattr(runner, "build_detector", broken)
+    process_one(client.repo, client.app.state.settings)
+    st = client.get(f"/api/v1/analyses/{a['analysis_id']}").json()
+    assert st["status"] == "failed" and st["error"] == "RuntimeError" and "retry" in st["message"]
+
+
+def test_rerun_gives_identical_metrics(client, short_clip):
+    v = upload(client, short_clip).json()
+    ids = [client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()["analysis_id"] for _ in range(2)]
+    process_one(client.repo, client.app.state.settings)
+    process_one(client.repo, client.app.state.settings)
+    r1, r2 = (client.get(f"/api/v1/analyses/{i}/results").json() for i in ids)
+    assert r1["metrics"]["tracked_appearances"] == r2["metrics"]["tracked_appearances"]
+    assert r1["coverage"] == r2["coverage"]
+    assert len(r1["tracks"]) == len(r2["tracks"])

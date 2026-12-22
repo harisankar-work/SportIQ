@@ -1,0 +1,26 @@
+# Untested in the build environment (Docker was not available there): verify with `docker compose up --build`.
+services:
+  api:
+    build: ./services/cv
+    environment:
+      SPORTIQ_EMBEDDED_WORKER: "false"
+      SPORTIQ_CORS_ORIGINS: http://localhost:3000
+      YOUTUBE_DATA_API_KEY: ${YOUTUBE_DATA_API_KEY:-}
+    volumes: [sportiq-data:/data]
+    ports: ["8000:8000"]
+  worker:
+    build: ./services/cv
+    command: ["python", "-m", "app.worker"]
+    volumes: [sportiq-data:/data]
+    depends_on: [api]
+  web:
+    image: node:24-alpine
+    working_dir: /app
+    volumes: ["./apps/web:/app"]
+    command: sh -c "npm ci && npm run dev -- --hostname 0.0.0.0"
+    environment:
+      NEXT_PUBLIC_SPORTIQ_API_URL: http://localhost:8000
+    ports: ["3000:3000"]
+    depends_on: [api]
+volumes:
+  sportiq-data:
