@@ -7,8 +7,8 @@
 | Synthetic clip (OpenCV-rendered, with ground truth) | ✅ Automated: `scripts/evaluate_synthetic.py` → `docs/evaluation_synthetic.json` |
 | Held-out **real** broadcast footage: detection | ❌ Not yet: needs licensed, labelled footage (see DATA_SOURCES.md) |
 | Held-out real footage: tracking (HOTA/IDF1/MOTA) | ❌ Not yet: needs tracking ground truth (e.g. SoccerNet-Tracking, subject to its terms) |
-| Real footage: shot boundaries, team colour, calibration | ❌ Not yet |
-| Real footage: shirt numbers | ❌ Not yet: needs footage with per-track shirt-number labels |
+| Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
+| Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads, below); needs footage with per-track shirt-number labels |
 
 **The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
 
@@ -38,6 +38,36 @@ What the numbers mean:
 - **Pitch projection** is calibrated on one frame per shot and carried through the camera pan by optical flow. The generator supplies the landmarks, so this measures camera tracking plus footpoint error (box bottom centre against true foot position), not how accurately a person clicks. On real footage, expect larger errors from clicking, lens distortion, players' feet hidden by others, and camera shake.
 - The wide shots here are easier than the previous clip (v1.1) for detection and tracking, because players are spread across a whole pitch and overlap less. Do not read the higher MOTA/IDF1 as an improvement in the tracker.
 - All metrics are computed by the script from saved pipeline output. None are hand-entered.
+
+## Real footage spot check (22 Dec 2026)
+
+**This is a hand check, not an evaluation.** One person looked at single frames and crops from three freely licensed clips (sources and licences in DATA_SOURCES.md). There is no ground truth, the sample is tiny, and the clips were used to choose the two changes below, so they cannot also measure them fairly. It is here because it is the first evidence from real footage, and because it drove Amendment 5 in the spec.
+
+| Clip | Footage | Usable wide footage | Camera shots |
+|---|---|---|---|
+| 2022 World Cup, Qatar–Ecuador opening-goal penalty | Filmed from high in the stands, 22 s, steady | 22 of 22 s | 1 |
+| 2013/14 Champions League, Real Madrid–Juventus | 12 fan clips joined, about 2 frames per second, mostly crowd | 64 of 210 s | 8 (4 crowd shots rejected) |
+| Real Madrid "Thank you, Cristiano Ronaldo" (2:04–5:04) | Fast-cut broadcast highlights | 88 of 180 s | 61 (close-ups and title cards rejected) |
+
+What the hand checks found (pipeline before Amendment 5):
+- **Detection, World Cup clip, one frame at 14 s:** 17 detections, 16 of them real players (the goal frame was the false one); about 5 of 21 visible people missed (two bunched players, one in midfield, the goalkeeper merged into the goal, the referee). Advertising boards were also detected in other frames.
+- **Kit groups, same frame:** all 13 players given a group were in the right one; 3 were left unresolved.
+- **Kit groups, Champions League clip:** whole-clip grouping abstained (separation 2.30 < 2.5) because a pre-match ceremony shot of grey-bibbed staff blurred the white vs yellow split.
+- **Shirt numbers:** 14 reads over two clips, judged against crops: 8 correct, 5 wrong, 1 too blurred to judge. **All 5 wrong reads had exactly 3 agreeing frames**; 1 of the 8 correct ones did.
+- **Tracks are short on real footage:** median life 1.0–2.7 s, because of fast cuts and, in the fan clips, the low frame rate. Tracks never cross a cut, by design.
+- **Drone footage fails:** a separate 4K top-down amateur clip produced detections on worn grass instead of the players, who were about 8×16 px. The detector is built for broadcast-style views.
+
+After Amendment 5 (4 agreeing frames for a number; per-shot kit-grouping fallback), the same three clips re-run with identical tracks:
+
+| | Before | After |
+|---|---|---|
+| Shirt numbers reported | 14 (8 correct, 5 wrong, 1 unclear) | 8 (7 correct, 0 wrong, 1 unclear) |
+| Champions League kit grouping | Abstained for the whole clip | Kick-off shot resolved (19 / 24 tracks); ceremony shot `not_aligned`, staff left unresolved |
+| World Cup and Ronaldo kit grouping | Resolved globally | Unchanged (global grouping still used) |
+
+New error seen after the change: at Champions League kick-off the referee's orange kit was grouped with Juventus' yellow. Hand check of that frame: all 4 Real Madrid players boxed, and the merged box of two Juventus players, were in the right groups; one Juventus player was left unresolved.
+
+The synthetic evaluation above is unchanged by Amendment 5.
 
 ## Methodology
 

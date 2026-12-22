@@ -1213,3 +1213,11 @@ Decided by the project owner, after manual pitch tagging was rejected as too muc
 - Licensing: the StatsBomb Public Data User Agreement allows analysis and research but forbids redistributing the data or using it commercially, and asks for the StatsBomb logo on published analysis. So the data is fetched by the user's browser from StatsBomb's GitHub on each visit and never committed, stored server-side or proxied; the page credits StatsBomb, and a public deployment would need the logo added and the terms reviewed again.
 - YouTube stays watch-only: users may paste a highlights link, which plays in YouTube's embedded player next to the charts.
 - The manual pitch-diagram tagger built earlier the same day was parked (git stash), not shipped.
+
+## Amendment 5 (22 Dec 2026): tuning from a real-footage spot check
+
+Decided by the project owner after the first runs on real, freely licensed footage (docs/EVALUATION.md, "Real footage spot check").
+
+- **Shirt numbers need 4 agreeing frames, not 3** (`MIN_AGREEING_READS` in `jersey_numbers.py`). In the spot check, every wrong read had exactly 3 agreeing frames. Fewer numbers are reported; more of those reported are right.
+- **Kit grouping falls back to per-shot grouping.** Whole-clip grouping runs first and is kept when it resolves. When it abstains, each camera shot is grouped on its own, and shots are aligned to a reference shot: the one whose two kits the most other shots match, then the most clearly separated. Shots whose kits do not match the reference keep every track `unresolved`, so non-player groups (ceremony staff, ball boys) never become a "team". Results record `team_activity.method` (`global` | `per_shot`) and each shot's outcome (`reference`, `aligned`, `not_aligned`, `unresolved`, `insufficient_data`), and add a limitation when the fallback was used.
+- Kit groups stay colour clusters, not named teams. Referees whose kit is close to one team's colour can still be grouped with that team.

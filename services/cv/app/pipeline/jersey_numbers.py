@@ -278,7 +278,14 @@ def read_number(frame: np.ndarray, bbox, classifier: DigitClassifier | None = No
 
 
 # ---------------------------------------------------------------- per track
-def aggregate_reads(reads: list[NumberRead], min_reads: int = 3, min_share: float = 0.6) -> dict:
+# Minimum number of frames that must agree on a shirt number. Raised from 3 to 4
+# after a hand check on three freely licensed real clips (docs/EVALUATION.md,
+# "Real footage spot check"): all 5 wrong reads there had exactly 3 agreeing
+# frames, and only 1 of 8 correct reads did. Small sample: a pointer, not proof.
+MIN_AGREEING_READS = 4
+
+
+def aggregate_reads(reads: list[NumberRead], min_reads: int = MIN_AGREEING_READS, min_share: float = 0.6) -> dict:
     """Combine per-frame reads of one track. A number is reported only on agreement."""
     attempts = len(reads)
     ok = [r for r in reads if r.status == "read"]

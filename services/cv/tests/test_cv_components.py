@@ -4,7 +4,7 @@ import pytest
 from app.pipeline.detection import Detection, PitchBlobDetector, footpoint_of
 from app.pipeline.pitch_calibration import CalibrationError, calibrate, image_to_pitch
 from app.pipeline.shot_detection import ShotConfig, ShotSegmenter
-from app.pipeline.team_clustering import cluster_teams
+from app.pipeline.team_clustering import cluster_teams, cluster_teams_by_shot
 from app.pipeline.tracking import ShotLocalTracker, TrackerConfig
 
 
@@ -161,3 +161,44 @@ def test_unstable_calibration_rejected_by_holdout_error():
     bad_holdout = img[4:] + 60  # e.g. user mis-clicked the centre spot
     c = calibrate(img[:4], PITCH[:4], holdout_image_points=bad_holdout, holdout_pitch_points=PITCH[4:])
     assert c.status == "rejected"
+
+
+# ---------------- per-shot team clustering (fallback) ----------------
+WHITE_KIT, YELLOW_KIT = (235, 128, 128), (175, 140, 195)
+GREY_BIB, BLACK_COAT = (150, 128, 128), (45, 128, 128)
+
+
+def _shot_feats(prefix, centre, n, rng, noise=3.0):
+    return {f"{prefix}_{i}": [np.array(centre, np.float32) + rng.normal(0, noise, 3) for _ in range(4)] for i in range(n)}
+
+
+def test_per_shot_grouping_aligns_matching_shots_and_rejects_unrelated_kits():
+    rng = np.random.default_rng(11)
+    shots = {
+        "shot_kickoff": {**_shot_feats("k_white", WHITE_KIT, 5, rng), **_shot_feats("k_yellow", YELLOW_KIT, 5, rng)},
+        "shot_press": {**_shot_feats("p_white", WHITE_KIT, 4, rng), **_shot_feats("p_yellow", YELLOW_KIT, 4, rng)},
+        "shot_ceremony": {**_shot_feats("c_grey", GREY_BIB, 6, rng), **_shot_feats("c_black", BLACK_COAT, 6, rng)},
+    }
+    r = cluster_teams_by_shot(shots)
+    assert r.status == "resolved" and r.method == "per_shot"
+    lab = {tid: a for tid, (a, _) in r.assignments.items()}
+    whites = {lab[t] for t in lab if "white" in t}
+    yellows = {lab[t] for t in lab if "yellow" in t}
+    assert len(whites) == 1 and len(yellows) == 1 and whites != yellows and "unresolved" not in whites | yellows
+    # Ceremony staff are cleanly two colours, but not the match kits: never a "team".
+    assert all(lab[t] == "unresolved" for t in lab if t.startswith("c_"))
+    assert r.shots["shot_ceremony"]["status"] == "not_aligned"
+    assert {r.shots["shot_kickoff"]["status"], r.shots["shot_press"]["status"]} == {"reference", "aligned"}
+
+
+def test_per_shot_grouping_abstains_when_no_shot_separates():
+    rng = np.random.default_rng(12)
+    shots = {"s1": {**_shot_feats("a", (100, 130, 130), 5, rng, 6), **_shot_feats("b", (104, 132, 128), 5, rng, 6)}}
+    r = cluster_teams_by_shot(shots)
+    assert r.status == "unresolved" and all(a == "unresolved" for a, _ in r.assignments.values())
+
+
+def test_global_grouping_still_used_when_it_resolves():
+    rng = np.random.default_rng(13)
+    r = cluster_teams({**_shot_feats("w", WHITE_KIT, 5, rng), **_shot_feats("y", YELLOW_KIT, 5, rng)})
+    assert r.status == "resolved" and r.method == "global"

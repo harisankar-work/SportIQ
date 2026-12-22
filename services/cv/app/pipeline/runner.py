@@ -22,7 +22,7 @@ from . import broadcast as BC
 from .camera_motion import CameraMotionEstimator, ShotMotionSummary
 from .sampling import sample_frames
 from .shot_detection import ShotSegmenter, green_ratio
-from .team_clustering import cluster_teams, torso_feature
+from .team_clustering import cluster_teams, cluster_teams_by_shot, torso_feature
 from .tracking import ShotLocalTracker, TrackerConfig
 
 
@@ -226,8 +226,16 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
 
     # ---------- team grouping ----------
     if enable_team:
-        eligible = {t.track_id: features.get(t.track_id, []) for t in stable if shot_meta[t.shot_id][1] != "unusable"}
+        eligible_tracks = [t for t in stable if shot_meta[t.shot_id][1] != "unusable"]
+        eligible = {t.track_id: features.get(t.track_id, []) for t in eligible_tracks}
         team = cluster_teams(eligible)
+        if team.status == "unresolved":
+            # Whole-clip grouping abstained: try each camera shot on its own (see cluster_teams_by_shot).
+            by_shot: dict[str, dict[str, list]] = defaultdict(dict)
+            for t in eligible_tracks:
+                by_shot[t.shot_id][t.track_id] = features.get(t.track_id, [])
+            per_shot = cluster_teams_by_shot(by_shot)
+            team = per_shot if per_shot.status == "resolved" else team
     else:
         team = None
 
@@ -384,6 +392,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "status": "disabled" if team is None else team.status,
             "reason": None if team is None else team.reason,
             "separation": None if team is None else team.separation,
+            "method": None if team is None else team.method,
+            "per_shot": None if team is None or team.method != "per_shot" else team.shots,
             "cluster_colors_hex": None if team is None else {k: "#%02x%02x%02x" % (c[2], c[1], c[0]) for k, c in team.cluster_colors_bgr.items()},
             "heatmaps": team_heatmaps or None,
             "definition": "Tracked appearances split by kit-colour group. Groups are colour clusters, not named teams.",
@@ -404,6 +414,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         limitations.append(f"{len(unusable)} shot(s) were close-ups or non-pitch views and were excluded from spatial metrics.")
     if team is not None and team.status != "resolved":
         limitations.append(f"Kit-colour grouping unresolved: {team.reason}")
+    if team is not None and team.status == "resolved" and team.method == "per_shot":
+        limitations.append(team.reason)
     if info.variable_frame_rate:
         limitations.append("Variable frame rate detected; timestamps come from presentation timestamps.")
     if enable_numbers:
