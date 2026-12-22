@@ -29,6 +29,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </Link>
             <div className="flex items-center gap-1 text-sm">
               <Link href="/" className="rounded-md px-3 py-2 text-muted hover:text-text">Home</Link>
+              <Link href="/matches" className="rounded-md px-3 py-2 text-muted hover:text-text">Real matches</Link>
               <Link href="/tag" className="rounded-md px-3 py-2 text-muted hover:text-text">Tag a match</Link>
               <Link href="/analyse" className="rounded-md bg-lime px-3 py-2 font-medium text-ink hover:bg-lime-dim">Analyse a video</Link>
             </div>

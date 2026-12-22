@@ -22,6 +22,12 @@
 | Broadcast view | Second pass over the upload: glowing kit-colour rings (true 1 m circles on calibrated shots), shirt-number tags, camera-compensated trails, team-shape hulls, live mini-map with camera field of view and nearest-visible-player zones, title card, shot lower-thirds; plus a tactical-snapshot image | `warpPerspective`-style projection, `fillPoly`, `convexHull`, `GaussianBlur`, `addWeighted`, `VideoWriter` (VP8) |
 | Activity maps & annotation | Time-normalised footpoint heatmaps, annotated preview, shot thumbnails | `GaussianBlur`, `applyColorMap`, drawing, `VideoWriter` |
 
+### Real match analysis (StatsBomb open data)
+
+`/matches` lists the matches StatsBomb publishes for free (World Cups, Euros, La Liga 2004–2021 with Messi's Barcelona, Champions League finals, women's competitions and more). Opening one shows, with no manual input: the score and key moments, team stats (StatsBomb xG, shots, passes, pressures), a shot map sized by xG, the freeze frame of any shot (where every player stood), an xG race chart, both passing networks up to each team's first change, and defensive-action heatmaps. You can paste the YouTube highlights to watch them in YouTube's embedded player next to the charts.
+
+The browser fetches the data from StatsBomb's GitHub each time; SportIQ never stores, bundles or redistributes it. That follows the [StatsBomb Public Data User Agreement](https://github.com/statsbomb/open-data/blob/master/LICENSE.pdf): analysis and research only, no redistribution, no commercial use. **If you publish screenshots or analysis, credit StatsBomb with their logo** (from statsbomb.com/media-pack). StatsBomb also asks users to register at statsbomb.com/resource-centre. Logic lives in `apps/web/lib/statsbomb.ts`; its tests use hand-made events only.
+
 ### Manual match tagging (YouTube)
 
 `/tag` takes a YouTube link and opens `/tag/<videoId>`: the video plays in YouTube's IFrame Player API (privacy-enhanced host), and keyboard shortcuts tag the current playback time. G goal, S shot, V save, H big chance, C corner, F foul, O offside, Y/R cards, U substitution, M key moment; A/B/N choose the side; digits add a shirt number; Space, ← and → control playback; Ctrl/⌘+Z undoes. Tags can be edited, nudged ±1 s and clicked on a timeline to seek. The page shows a running score and per-side counts and exports CSV or JSON. Tags are saved in the browser's local storage only; the server never receives them. Logic and validation live in `apps/web/lib/tags.ts`.
