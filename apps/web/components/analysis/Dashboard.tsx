@@ -9,15 +9,11 @@ import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
 import { BroadcastView } from "./BroadcastView";
 import { KitPicker } from "./KitPicker";
 import { PitchCalibrator } from "./PitchCalibrator";
+import { ShotReview } from "./ShotReview";
 import { SquadPanel } from "./SquadPanel";
+import { SHOT_TYPE_LABEL, correctionText } from "@/lib/shots";
 import { peakFromResults } from "@/lib/tracks";
 import { emptySquads, kitLabel, lookupName, normaliseSquads, storageKey as squadKey, type KitKey, type Squads } from "@/lib/squad";
-
-const SHOT_TYPE_LABEL: Record<string, string> = {
-  wide: "Wide pitch view",
-  medium_or_unknown: "Medium / unclear view",
-  close_up_or_non_pitch: "Close-up or non-pitch",
-};
 
 const EXCLUDED: { key: string; label: string; why: string }[] = [
   { key: "possession_percentage", label: "Possession %", why: "Highlights skip most of the match, so possession can't be estimated." },
@@ -35,6 +31,7 @@ export function Dashboard({ results }: { results: Results }) {
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [calibrating, setCalibrating] = useState(false);
   const [pickingKits, setPickingKits] = useState(false);
+  const [reviewingShots, setReviewingShots] = useState(false);
   const [heatKey, setHeatKey] = useState(results.artifacts.heatmap_urls[0]?.key ?? null);
   const m = results.metrics;
   const team = m.team_activity;
@@ -146,7 +143,7 @@ export function Dashboard({ results }: { results: Results }) {
           value={m.usable_wide_shot_seconds.value == null ? "Not available" : fmtSeconds(m.usable_wide_shot_seconds.value as number)}
           quality={m.usable_wide_shot_seconds.quality}
           tip={m.usable_wide_shot_seconds.definition as string}
-          sub={`${results.shots.filter((s) => s.shot_type === "wide").length} of ${results.shots.length} shots`}
+          sub={`${results.shots.filter((s) => s.shot_type === "wide" && s.quality !== "unusable").length} of ${results.shots.length} shots`}
         />
       </div>
 
@@ -159,6 +156,16 @@ export function Dashboard({ results }: { results: Results }) {
           <AnnotatedPlayer results={results} seek={seek} onTime={setTime} highlight={highlight} />
           <div className="mt-5">
             <ShotTimeline shots={results.shots} duration={results.source.duration_seconds} time={time} onSeek={(t) => goTo(t)} peakByShot={peak?.byShot ?? {}} />
+            <button
+              type="button"
+              onClick={() => {
+                setReviewingShots(true);
+                setTimeout(() => document.getElementById("shots")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+              }}
+              className="no-print mt-3 rounded-lg border border-line px-3 py-1.5 text-sm hover:border-lime"
+            >
+              Review and correct shots
+            </button>
           </div>
         </Card>
 
@@ -232,6 +239,10 @@ export function Dashboard({ results }: { results: Results }) {
             )}
           </Card>
         </div>
+      </div>
+
+      <div id="shots" className="scroll-mt-4">
+        <ShotReview results={results} open={reviewingShots} onClose={() => setReviewingShots(false)} />
       </div>
 
       <div id="kits" className="scroll-mt-4">
@@ -363,6 +374,7 @@ function ShotTimeline({ shots, duration, time, onSeek, peakByShot }: { shots: Sh
                 <span className="block font-medium">{s.shot_id} · {fmtSeconds(s.start_seconds)}–{fmtSeconds(s.end_seconds)}</span>
                 <span className="block text-muted">{SHOT_TYPE_LABEL[s.shot_type]}</span>
                 <span className="block text-muted">{s.stable_tracks} segments{(s.peak_visible_tracks ?? peakByShot[s.shot_id]) ? `, up to ${s.peak_visible_tracks ?? peakByShot[s.shot_id]} at once` : ""}{s.flags.length ? ` · ${s.flags.join(", ").replaceAll("_", " ")}` : ""}</span>
+                {correctionText(s) && <span className="block text-lime">{correctionText(s)}</span>}
               </span>
             </button>
           </li>

@@ -58,7 +58,26 @@ class KitPick(BaseModel):
         return self
 
 
+class ShotCorrection(BaseModel):
+    """What the user changed about one shot (Amendment 15): its type, whether it is used, or both. The shot is
+    found by its time span, because shot IDs are only numbered within a run."""
+
+    start_seconds: float = Field(ge=0.0, le=24 * 3600)
+    end_seconds: float = Field(gt=0.0, le=24 * 3600)
+    shot_type: Literal["wide", "medium_or_unknown", "close_up_or_non_pitch"] | None = None
+    use: bool | None = None
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "ShotCorrection":
+        if self.end_seconds <= self.start_seconds:
+            raise ValueError("end_seconds must be after start_seconds")
+        if self.shot_type is None and self.use is None:
+            raise ValueError("a shot correction needs shot_type, use, or both")
+        return self
+
+
 MAX_KIT_PICKS = 20
+MAX_SHOT_CORRECTIONS = 500
 
 
 class AnalysisConfig(BaseModel):
@@ -75,6 +94,8 @@ class AnalysisConfig(BaseModel):
     enable_broadcast_render: bool = True
     # Players the user picked as each kit; kit grouping then uses their colours instead of finding two groups.
     kit_picks: list[KitPick] | None = Field(None, max_length=MAX_KIT_PICKS)
+    # Shots the user left out, brought back or retyped; every other shot is decided automatically.
+    shot_corrections: list[ShotCorrection] | None = Field(None, max_length=MAX_SHOT_CORRECTIONS)
 
 
 class AnalysisCreate(BaseModel):

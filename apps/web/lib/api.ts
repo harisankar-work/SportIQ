@@ -112,6 +112,10 @@ export interface Shot {
   flags: string[];
   stable_tracks: number;
   peak_visible_tracks?: number | null;
+  mean_pitch_green_ratio?: number;
+  // From Amendment 15 on: SportIQ's own decision, and what the user changed about it (null when nothing).
+  automatic?: { shot_type: Shot["shot_type"]; quality: Quality };
+  user_correction?: { shot_type: Shot["shot_type"] | null; use: boolean | null } | null;
   thumbnail: string | null;
   pitch_calibration: {
     status: string;

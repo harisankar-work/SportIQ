@@ -12,6 +12,7 @@
 | Real footage: kit grouping with crowds and a third shirt colour (Amendment 12) | ⚠️ Hand check of crop montages on the 3 demo clips (below); no labelled evaluation |
 | Real footage: per-shot kit pairs need most of the footage (Amendment 13) | ⚠️ 2,107 replays of kit grouping on saved shirt colours of the 3 demo clips (below); no labelled evaluation |
 | Real footage: kit groups from picked players (Amendment 14) | ⚠️ Hand checks on two clips with one set of picks each, and replays of random picks on the 3 demo clips (below); no held-out evaluation |
+| Real footage: shots corrected by the user (Amendment 15) | ⚠️ One before-and-after check on one clip (below); shot typing itself has no labelled evaluation on real footage |
 | Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
 **The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
@@ -236,6 +237,21 @@ Amendment 14. **Hand checks and replays on the demo clips, not an evaluation.** 
 - The crowd rule set aside the ceremony and line-up shots in both runs. So a player picked in the line-up shot helps set the kit colour but stays unresolved.
 
 **What this does not show.** How picks do on a clip where automatic grouping abstains: it resolves on all three demo clips. Nor accuracy on other footage: the labels are one person's reading of small crops, on a clip the rules were designed on.
+
+## Shot corrections (23 Dec 2026)
+
+Amendment 15. **A before-and-after check on one clip, not an evaluation of shot typing.** On the Real Madrid–Juventus clip, the pre-match ceremony (shot 2) and the line-up with the centre-circle banner (shot 5) were left out in the shot review panel. The re-run is compared with the automatic run on the same settings.
+
+| | Automatic | Two shots left out |
+|---|---|---|
+| Usable footage coverage | 54% | 34% |
+| Usable wide-shot seconds | 64.4 | 40.4 |
+| Track segments | 201 | 130 |
+| Most on screen at once | 30 (the ceremony) | 25 (the match shot) |
+
+- The automatic coverage was too high: 24 of its 64.4 usable seconds were the ceremony, which is 45% grass and so typed as a wide view.
+- All 138 tracks of the match shot are identical in both runs, with the same kit groups. The crowd rule (Amendment 12) had already kept both shots out of the kit groups, so leaving them out changes the counts, coverage and activity map, not the kits.
+- Changing a type and using a skipped shot are covered by automated tests on synthetic footage only (`tests/test_shot_corrections.py`, `tests/test_api.py`).
 
 ## Methodology
 

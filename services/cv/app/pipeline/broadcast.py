@@ -494,7 +494,8 @@ class BroadcastRenderer:
             n = len(st.players)
             cv2.putText(out, f"{n} tracked" if shot.get("quality") != "unusable" else "tracking off", (x0 + 230, y0 + 32), FONT, 0.5, (190, 190, 190), 1, cv2.LINE_AA)
         if shot.get("quality") == "unusable":
-            msg = "No player overlay: close-up or replay"
+            left_out = (shot.get("user_correction") or {}).get("use") is False
+            msg = "No player overlay: shot left out by the user" if left_out else "No player overlay: close-up or replay"
             (tw, _), _ = cv2.getTextSize(msg, FONT, 0.5, 1)
             cv2.rectangle(out, (self.out_w - tw - 44, 22), (self.out_w - 22, 56), INK, -1)
             cv2.putText(out, msg, (self.out_w - tw - 33, 45), FONT, 0.5, (200, 200, 200), 1, cv2.LINE_AA)

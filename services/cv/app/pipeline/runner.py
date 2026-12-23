@@ -22,6 +22,7 @@ from . import broadcast as BC
 from .camera_motion import CameraMotionEstimator, ShotMotionSummary
 from .sampling import sample_frames
 from .shot_detection import ShotSegmenter, green_ratio
+from . import shot_corrections as SC
 from . import kit_changes as KC
 from . import team_clustering as TC
 from .team_clustering import TeamResult, cluster_teams, cluster_teams_by_shot, torso_feature
@@ -121,6 +122,18 @@ def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], qual
     return team
 
 
+SHOT_TYPE_NAMES = {"wide": "wide view", "medium_or_unknown": "medium view", "close_up_or_non_pitch": "close-up"}
+
+
+def _describe_correction(shot_id: str, d: SC.ShotDecision) -> str:
+    parts = []
+    if d.changed_type:
+        parts.append(f"{SHOT_TYPE_NAMES[d.auto_shot_type]} changed to {SHOT_TYPE_NAMES[d.shot_type]}")
+    if d.use is not None:
+        parts.append("used anyway" if d.use else "left out")
+    return f"{shot_id} ({', '.join(parts)})"
+
+
 STANDARD_LIMITATIONS = [
     "Track IDs are local to camera shots and do not identify real players.",
     "Highlights are an incomplete sample of a match; nothing here is a full-match statistic.",
@@ -183,7 +196,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=15))
     writer: AnnotatedVideoWriter | None = None
     shot_frames: dict[str, np.ndarray] = {}
-    best_bg: tuple[float, np.ndarray] | None = None
+    best_bg: dict[str, tuple[float, np.ndarray]] = {}  # each shot's greenest frame, for the heatmap background
     raw_detection_count = 0
     sampled = 0
     scale = 1.0
@@ -216,8 +229,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             shot_frames[shot.shot_id] = f.image.copy()
 
         g = green_ratio(f.image)
-        if best_bg is None or g > best_bg[0]:
-            best_bg = (g, f.image.copy())
+        if shot.shot_id not in best_bg or g > best_bg[shot.shot_id][0]:
+            best_bg[shot.shot_id] = (g, f.image.copy())
 
         min_area = 0.00012 * f.image.shape[0] * f.image.shape[1]
         dets = filter_detections(detector.predict(f.image), conf_threshold, min_area)
@@ -276,14 +289,19 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     # ---------- shots ----------
     repo.update_progress(analysis_id, "building_report", "Grouping kit colours and building the visual report.", 90)
     shots = segmenter.finalize(duration)
-    tracks = tracker.all_tracks()
+    # The user's shot corrections (Amendment 15). A shot they left out contributes nothing below: no track
+    # segments, kits, numbers or metrics. Its tracks are kept aside only to measure a kit picked in it.
+    decisions, unmatched_corrections = SC.decide_shots(segmenter, shots, list(cfg.get("shot_corrections") or []))
+    quality_by_shot = {sid: d.quality for sid, d in decisions.items()}
+    all_tracks = tracker.all_tracks()
+    tracks = [t for t in all_tracks if not decisions[t.shot_id].left_out]
+    left_out_tracks = [t for t in all_tracks if decisions[t.shot_id].left_out]
     # ---------- kit changes ----------
     # Group once to learn the two kits, cut tracks whose shirt switches from one kit to the other, and
     # group again below with the pieces (pipeline/kit_changes.py). Only within a track, never across cuts.
     kit_splits: dict[str, tuple[list[int], list[str]]] = {}
-    kit_samples = TC.picked_kit_samples(list(picks_seen.values()), tracks, colours) if kit_picks else None
+    kit_samples = TC.picked_kit_samples(list(picks_seen.values()), all_tracks, colours) if kit_picks else None
     if enable_team:
-        quality_by_shot = {s.shot_id: segmenter.classify(s)[1] for s in shots}
         centres = KC.centres_if_resolved(_group_kits(
             [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS], features, quality_by_shot,
             sample_fps, kit_samples))
@@ -299,7 +317,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
                 for pid, part in zip(piece_ids, KC.split_samples(number_reads.pop(tid, []), cuts)):
                     number_reads[pid] = part
             if kit_picks and kit_splits:  # a picked segment may have been cut: measure only the picked piece
-                kit_samples = TC.picked_kit_samples(list(picks_seen.values()), tracks, colours)
+                kit_samples = TC.picked_kit_samples(list(picks_seen.values()), tracks + left_out_tracks, colours)
     stable = [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS]
     stable_by_shot: dict[str, int] = defaultdict(int)
     for t in stable:
@@ -312,7 +330,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     cameras: dict[str, BC.ShotCamera] = {}
     shot_rows, summaries, shot_meta = [], [], {}
     for s in shots:
-        shot_type, quality, flags = segmenter.classify(s)
+        decision = decisions[s.shot_id]
+        shot_type, quality, flags = decision.shot_type, decision.quality, decision.flags
         calib = {"status": "not_attempted", "reprojection_error": None, "holdout_error": None}
         samples = cam_samples.get(s.shot_id, [])
         pts = calibrations_cfg.get(s.shot_id)
@@ -362,6 +381,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "tracking_reset": True,
             "quality": quality,
             "flags": flags,
+            "automatic": {"shot_type": decision.auto_shot_type, "quality": decision.auto_quality},
+            "user_correction": decision.correction_row(),
             "mean_pitch_green_ratio": round(s.mean_green_ratio, 4),
             "cut_score": s.cut_score,
             "stable_tracks": stable_by_shot[s.shot_id],
@@ -372,7 +393,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
 
     # ---------- team grouping ----------
     if enable_team:
-        team = _group_kits(stable, features, {sid: meta[1] for sid, meta in shot_meta.items()}, sample_fps,
+        team = _group_kits(stable, features, quality_by_shot, sample_fps,
                            kit_samples)
     else:
         team = None
@@ -447,7 +468,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     total_obs_seconds = len(points_all) * interval
     hm_all = M.accumulate_heatmap(points_all, interval, total_obs_seconds)
     heatmap_urls = []
-    bg = best_bg[1] if best_bg else None
+    usable_bg = [v for sid, v in best_bg.items() if quality_by_shot.get(sid) != "unusable"] or list(best_bg.values())
+    bg = max(usable_bg, key=lambda v: v[0])[1] if usable_bg else None
     if hm_all is not None:
         render_heatmap(hm_all, bg, out_dir / "heatmap_all.png")
         heatmap_urls.append({"label": "All tracked appearances", "key": "all", "url": f"/api/v1/artifacts/{analysis_id}/heatmap_all.png"})
@@ -526,7 +548,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         "usable_wide_shot_seconds": {
             "value": cov["wide_shot_seconds"] if cov["wide_shot_seconds"] > 0 else None,
             "quality": "good" if cov["wide_shot_seconds"] >= 10 else ("limited" if cov["wide_shot_seconds"] > 0 else "unavailable"),
-            "definition": "Total duration of shots where most of the frame is pitch (wide camera views).",
+            "definition": "Total duration of wide camera views, where much of the frame is pitch, without shots the user left out.",
         },
         "screen_space_activity": {
             "value": M.heatmap_to_list(hm_all),
@@ -570,8 +592,17 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     if cov["coverage_ratio"] is not None and cov["coverage_ratio"] < 0.95:
         limitations.append(f"Only {cov['coverage_ratio'] * 100:.0f}% of the clip duration met the usable-footage criteria.")
     unusable = [r["shot_id"] for r in shot_rows if r["quality"] == "unusable"]
-    if unusable:
-        limitations.append(f"{len(unusable)} shot(s) were close-ups or non-pitch views and were excluded from spatial metrics.")
+    not_match_views = [sid for sid in unusable if not decisions[sid].left_out]
+    if not_match_views:
+        limitations.append(f"{len(not_match_views)} shot(s) were close-ups or non-pitch views and were excluded from spatial metrics.")
+    corrected = [sid for sid, d in decisions.items() if d.corrected]
+    if corrected:
+        limitations.append(
+            f"The user corrected {len(corrected)} shot(s), so what was analysed there is their decision, not an automatic "
+            f"one: {', '.join(_describe_correction(sid, decisions[sid]) for sid in corrected)}.")
+    if unmatched_corrections:
+        limitations.append(
+            f"{len(unmatched_corrections)} shot correction(s) matched no shot in this analysis and were not applied.")
     if team is not None and team.status != "resolved":
         limitations.append(f"Kit-colour grouping unresolved: {team.reason}")
     if team is not None and team.status == "resolved" and team.method == "per_shot":
@@ -641,6 +672,11 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
                  "at_seconds": [track_by_id[pid].observations[0].timestamp_seconds for pid in piece_ids[1:]]}
                 for tid, (_, piece_ids) in kit_splits.items()
             ],
+            "shot_corrections": {
+                "given": len(cfg.get("shot_corrections") or []),
+                "corrected_shots": corrected,
+                "not_matched": unmatched_corrections,
+            },
             "jersey_number_reader": f"{JN.READER_NAME} {JN.READER_VERSION}" if enable_numbers else None,
             "analysis_width": settings.analysis_width,
             "sampled_frames": sampled,
