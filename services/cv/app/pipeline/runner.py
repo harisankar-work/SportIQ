@@ -23,6 +23,7 @@ from .camera_motion import CameraMotionEstimator, ShotMotionSummary
 from .sampling import sample_frames
 from .shot_detection import ShotSegmenter, green_ratio
 from . import kit_changes as KC
+from . import team_clustering as TC
 from .team_clustering import TeamResult, cluster_teams, cluster_teams_by_shot, torso_feature
 from .tracking import ShotLocalTracker, TrackerConfig
 
@@ -65,19 +66,54 @@ def _grouping_samples(colours: list[tuple[int, np.ndarray | None]]) -> list[np.n
     return kept
 
 
-def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], quality_by_shot: dict[str, str]) -> TeamResult:
-    """Kit grouping of the stable tracks in usable shots: the whole clip first, each shot on its own if
-    that abstains."""
-    eligible_tracks = [t for t in stable_tracks if quality_by_shot.get(t.shot_id) != "unusable"]
-    team = cluster_teams({t.track_id: features.get(t.track_id, []) for t in eligible_tracks})
+def _cluster_kits(tracks: list, features: dict[str, list[np.ndarray]]) -> TeamResult:
+    """The whole clip first, each shot on its own if that abstains."""
+    presence = {t.track_id: float(len(t.observations)) for t in tracks}
+    team = cluster_teams({t.track_id: features.get(t.track_id, []) for t in tracks}, presence=presence)
     if team.status == "unresolved":
         # Whole-clip grouping abstained: try each camera shot on its own (see cluster_teams_by_shot).
         by_shot: dict[str, dict[str, list]] = defaultdict(dict)
-        for t in eligible_tracks:
+        for t in tracks:
             by_shot[t.shot_id][t.track_id] = features.get(t.track_id, [])
         # Use its result either way: when it abstains, its reason says why (no shot separates,
         # or shots disagree on the kit pair) and results keep the per-shot statuses.
         team = cluster_teams_by_shot(by_shot)
+    return team
+
+
+CROWD_ROUNDS = 3
+
+
+def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], quality_by_shot: dict[str, str],
+                sample_fps: float) -> TeamResult:
+    """Kit grouping of the stable tracks in usable shots.
+
+    A shot where one kit group has more people on screen at once than a team fields is not match play (a
+    ceremony, a bench): the whole shot is set aside, its tracks stay unresolved, and the rest are grouped again,
+    so those people neither become a team nor pull a kit colour towards theirs (team_clustering.crowded_kit_groups).
+    """
+    eligible_tracks = [t for t in stable_tracks if quality_by_shot.get(t.shot_id) != "unusable"]
+    appearances = {t.track_id: (t.shot_id, [o.timestamp_seconds for o in t.observations]) for t in eligible_tracks}
+    min_frames = max(2, round(TC.CROWD_MIN_SECONDS * sample_fps))
+    set_aside: set[str] = set()
+    crowded_shots: dict[str, dict] = {}
+    for _ in range(CROWD_ROUNDS):
+        team = _cluster_kits([t for t in eligible_tracks if t.track_id not in set_aside], features)
+        crowded = TC.crowded_kit_groups(team.assignments, appearances, min_frames)
+        crowded_ids = {shot_id for shot_id, _ in crowded}
+        newly = {tid for tid in team.assignments if appearances[tid][0] in crowded_ids}
+        if not newly:
+            break
+        set_aside |= newly
+        for (shot_id, _), info in crowded.items():
+            prev = crowded_shots.get(shot_id, {"max_on_screen": 0, "frames_over_limit": 0})
+            crowded_shots[shot_id] = {k: max(prev[k], info[k]) for k in prev}
+    if set_aside:
+        for tid in set_aside:
+            team.assignments[tid] = ("unresolved", 0.0)
+        for shot_id, info in crowded_shots.items():
+            info["tracks_set_aside"] = sum(1 for tid in set_aside if appearances[tid][0] == shot_id)
+        team.crowded_shots = dict(sorted(crowded_shots.items()))
     return team
 
 
@@ -235,7 +271,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     if enable_team:
         quality_by_shot = {s.shot_id: segmenter.classify(s)[1] for s in shots}
         centres = KC.centres_if_resolved(_group_kits(
-            [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS], features, quality_by_shot))
+            [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS], features, quality_by_shot,
+            sample_fps))
         if centres is not None:
             tracks, kit_splits = KC.split_tracks_at_kit_changes(
                 tracks, colours, centres, max(3, round(KC.MIN_PIECE_SECONDS * sample_fps)),
@@ -319,7 +356,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
 
     # ---------- team grouping ----------
     if enable_team:
-        team = _group_kits(stable, features, {sid: meta[1] for sid, meta in shot_meta.items()})
+        team = _group_kits(stable, features, {sid: meta[1] for sid, meta in shot_meta.items()}, sample_fps)
     else:
         team = None
 
@@ -495,6 +532,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "separation": None if team is None else team.separation,
             "method": None if team is None else team.method,
             "per_shot": None if team is None or team.method != "per_shot" else team.shots,
+            "crowded_shots": None if team is None else team.crowded_shots,
+            "third_colour": None if team is None or not team.third_colour else team.third_colour,
             "cluster_colors_hex": None if team is None else {k: "#%02x%02x%02x" % (c[2], c[1], c[0]) for k, c in team.cluster_colors_bgr.items()},
             "heatmaps": team_heatmaps or None,
             "definition": "Tracked appearances split by kit-colour group. Groups are colour clusters, not named teams.",
@@ -517,6 +556,14 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         limitations.append(f"Kit-colour grouping unresolved: {team.reason}")
     if team is not None and team.status == "resolved" and team.method == "per_shot":
         limitations.append(team.reason)
+    if team is not None and team.third_colour:
+        limitations.append(team.reason)
+    if team is not None and team.crowded_shots:
+        n = len(team.crowded_shots)
+        limitations.append(
+            f"In {n} shot{'s' if n != 1 else ''} one kit group had more people on screen at once than a team fields "
+            f"({TC.MAX_PLAYERS_PER_TEAM}), such as a ceremony or a bench, so no track segment there was given a "
+            f"kit group: {', '.join(team.crowded_shots)}.")
     if info.variable_frame_rate:
         limitations.append("Variable frame rate detected; timestamps come from presentation timestamps.")
     if enable_numbers:

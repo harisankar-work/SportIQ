@@ -9,6 +9,7 @@
 | Held-out real footage: tracking (HOTA/IDF1/MOTA) | ❌ Not yet: needs tracking ground truth (e.g. SoccerNet-Tracking, subject to its terms) |
 | Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
+| Real footage: kit grouping with crowds and a third shirt colour (Amendment 12) | ⚠️ Hand check of crop montages on the 3 demo clips (below); no labelled evaluation |
 | Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
 **The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
@@ -144,9 +145,31 @@ Segments last longer on every clip: YOLOX boxes are steadier from frame to frame
 | Real Madrid–Juventus, blob | 63 | about 22: 9 segments of ceremony volunteers, about 6 blur streaks, referees, and players of one team in the other's group | about 13 |
 
 - **Better:** in the kit groups, no YOLOX segment is grass, a pitch line, a goal frame or a blur streak, which were most of the blob detector's non-people. Players standing close together get one box each (the blob detector merged them), far players and goalkeepers are found (goalkeepers are left unresolved, as they should be), and there are more segments of real players in the right kit group on Real Madrid–Juventus (about 45 against about 28).
-- **Worse:** YOLOX boxes every person on the grass, not only players. On Real Madrid–Juventus the pre-match ceremony (about 28 volunteers holding the centre-circle banner, the busiest frame at 38 s) and the bench end up mostly in the white kit group, because their jackets are close to Real Madrid's white; the referee and assistant referee in black join Qatar's maroon on the World Cup clip. Kit grouping looks at the shirt only, so it cannot tell them apart. Boxes holding a player from each team remain the main error during play.
+- **Worse:** YOLOX boxes every person on the grass, not only players. On Real Madrid–Juventus the pre-match ceremony (about 28 volunteers holding the centre-circle banner, the busiest frame at 38 s) and the bench end up mostly in the white kit group, because their jackets are close to Real Madrid's white; the referee and assistant referee in black join Qatar's maroon on the World Cup clip. Kit grouping looks at the shirt only, so it cannot tell them apart (Amendment 12 now sets aside the ceremony and the officials on this clip; see the next section). Boxes holding a player from each team remain the main error during play.
 - **Busiest frames.** World Cup at 14.4 s: 20 boxes, all players; 19 in the right group and one maroon player in the yellow group; one yellow player, the goalkeeper and an assistant referee missed. Nafta at 3.6 s: 20 boxes, all people on the pitch, including the assistant referee and a player cut off at the frame edge; two players the blob detector boxed together are separate.
 - **Shirt numbers:** 6 reads, 5 correct (33 twice and 18 twice on Nafta, Ronaldo's 7); one Nafta 12 was read as 8. Benzema's 9 and the 23 read with the blob detector were not read this time. Still far too few reads to call the reader reliable.
+
+## Kit grouping: crowds and a third shirt colour (23 Dec 2026)
+
+Amendment 12, with YOLOX-S, on the three demo clips (overlay video off). **This is a hand check on the clips the two rules were designed on, not an evaluation**: the numbers say what changed on these clips, not how well the rules work elsewhere.
+
+**Designing the crowd rule.** On the earlier YOLOX runs, counting each kit group's segments in every sampled frame: during play no group ever had more than 11 people on screen (the most was 11, on the NK Nafta and World Cup clips). In the Real Madrid–Juventus ceremony shot the white group had 12 to 27 in every sampled frame (120 of 120), and in the shot of grey jackets after play it had up to 13 (33 of 67 frames over 11).
+
+**Designing the third-colour fallback.** With the crowded shots set aside, the match shot's two kits did not pass the separation test (2.1). Split into three colour groups, the third was officials and staff: its 24 segments were the referee and assistant referees, suited bench staff and stewards, on screen 0.5 times as much as the less-seen kit. Without it the kits separate at 3.9 to 4.2. Two other ideas were measured and dropped. A colour-distance limit could not catch the World Cup referees in black: their shirts are mostly dropped as near-black pixels, so what is left is grass and skin, and one sits closer to the maroon centre than some maroon players do. The share of near-black shirt pixels did not separate them either (0.02 to 0.05 for the referees, 0.02 for an unresolved player).
+
+**Stability.** The fallback was replayed 100 times on Real Madrid–Juventus with a random 10% or 20% of segments left out. Whenever it ran (71 and 55 times), it found yellow against white. 20 and 24 replays abstained. The rest were resolved by the existing two-group test, and that test is fragile here: 8 and 16 replays passed it with a wrong pair (dark clothing against light, or grey against white). On the full clip the two-group test abstains, so the real run is not affected, but it is an existing weakness of kit grouping on footage with many non-players.
+
+**Results** (every grouped segment labelled from three crops, as in the YOLOX table above):
+
+| Clip | Grouped segments | Clearly wrong (other kit, official, staff) | Players of both teams in one box, or a swap | Right |
+|---|---|---|---|---|
+| Real Madrid–Juventus, before | 131 | about 66 (58 ceremony volunteers, about 3 bench staff, 1 steward, about 4 Juventus players in the white group) | about 16 | about 45 |
+| Real Madrid–Juventus, after | 70 | 7 (4 stewards in yellow hi-vis vests in the yellow group, 3 seated bench staff in the white group) | 19 | 44 |
+| NK Nafta, World Cup | unchanged | unchanged | unchanged | unchanged |
+
+- **Real Madrid–Juventus.** Both crowded shots are set aside (71 segments: the ceremony and the grey jackets), and the 24 officials and staff segments stay unresolved. Real players in the right group stay about the same (44 against about 45), and clearly wrong segments fall from about 66 to 7. All grouped segments are in the match shot now. The stewards' yellow vests and the staff's white jackets are too close to the kits for colour to tell apart. This pass counted swaps and shared boxes a little more strictly than the earlier one, so 19 against about 16 is not a real difference.
+- **NK Nafta and World Cup:** identical groups (no crowded shot, and the two kits separate without the fallback). The World Cup referee and assistant referee in black are still in the maroon group (3 segments).
+- **Synthetic clip:** unchanged (no shot has more than 11 of one kit on screen, and the two kits separate).
 
 ## Methodology
 

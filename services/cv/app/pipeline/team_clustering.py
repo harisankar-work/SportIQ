@@ -94,6 +94,40 @@ class TeamResult:
     method: str = "global"  # "global" | "per_shot"
     centres_lab: dict[str, np.ndarray] = field(default_factory=dict)
     shots: dict[str, dict] = field(default_factory=dict)  # per-shot outcome when method == "per_shot"
+    crowded_shots: dict[str, dict] = field(default_factory=dict)  # shots set aside by crowded_kit_groups
+    third_colour: dict = field(default_factory=dict)  # a third shirt colour set aside by cluster_teams
+
+
+# A football team has at most 11 players on the pitch. A kit group seen with more people than that on screen
+# at the same moment, for at least CROWD_MIN_SECONDS of a shot, is not one team's players: pre-match
+# ceremony staff, a bench, or two kits too alike to tell apart (Amendment 12). Such a shot is not match play
+# and shirt colour cannot say who in it is a player, so the runner leaves the whole shot unresolved.
+MAX_PLAYERS_PER_TEAM = 11
+CROWD_MIN_SECONDS = 1.0
+
+
+def crowded_kit_groups(
+    assignments: dict[str, tuple[str, float]],
+    appearances: dict[str, tuple[str, list[float]]],
+    min_frames: int,
+) -> dict[tuple[str, str], dict]:
+    """(shot_id, kit group) pairs with more than MAX_PLAYERS_PER_TEAM tracks of that group on screen at once in
+    at least ``min_frames`` sampled frames. ``appearances`` maps a track to its shot and observation times."""
+    counts: dict[tuple[str, str], dict[float, int]] = {}
+    for tid, (shot_id, times) in appearances.items():
+        group = assignments.get(tid, ("unresolved", 0.0))[0]
+        if group not in ("team_a", "team_b"):
+            continue
+        per_frame = counts.setdefault((shot_id, group), {})
+        for ts in times:
+            key = round(float(ts), 3)
+            per_frame[key] = per_frame.get(key, 0) + 1
+    crowded = {}
+    for key, per_frame in counts.items():
+        over = sum(1 for n in per_frame.values() if n > MAX_PLAYERS_PER_TEAM)
+        if over >= min_frames:
+            crowded[key] = {"frames_over_limit": over, "max_on_screen": max(per_frame.values())}
+    return crowded
 
 
 def _lab_to_bgr(lab: np.ndarray) -> tuple[int, int, int]:
@@ -102,13 +136,60 @@ def _lab_to_bgr(lab: np.ndarray) -> tuple[int, int, int]:
     return int(b), int(g), int(r)
 
 
+# Referees wear a colour chosen to differ from both teams, and staff and stewards rarely match a kit. When two
+# kits are not clearly separable, a third shirt colour can be what blurs them (Real Madrid-Juventus, Amendment
+# 12). The third colour group must be on screen clearly less than either kit (a team fields 11, the officials
+# 3 or 4): at most this fraction of the less-seen kit, counted in observed frames.
+MAX_THIRD_COLOUR_PRESENCE = 0.6
+
+
+def _kit_stats(X: np.ndarray, labels: np.ndarray, centres: np.ndarray) -> tuple[float, float, float, int]:
+    """Spread, centre distance, separation and smaller-cluster size of a two-cluster split."""
+    d = np.linalg.norm(X[:, None, :] - centres[None, :, :], axis=2)
+    within = np.array([d[labels == k, k].mean() if np.any(labels == k) else 0.0 for k in range(2)])
+    spread = float(max(np.mean(within), 4.0))
+    centre_dist = float(np.linalg.norm(centres[0] - centres[1]))
+    small_cluster = min(int(np.sum(labels == 0)), int(np.sum(labels == 1)))
+    return spread, centre_dist, centre_dist / spread, small_cluster
+
+
+def _without_third_colour(X, weights, criteria, min_separation, min_centre_distance):
+    """Three colour groups; the one seen least is set aside if it is far from both others and clearly rarer,
+    and the other two pass the usual separation test on their own members. None when any of that fails."""
+    if len(X) < MIN_TRACKS_TO_CLUSTER + 3:
+        return None
+    cv2.setRNGSeed(7)
+    _, l3, c3 = cv2.kmeans(X, 3, None, criteria, 8, cv2.KMEANS_PP_CENTERS)
+    l3 = l3.reshape(-1)
+    seen = np.array([weights[l3 == k].sum() for k in range(3)])
+    other = int(np.argmin(seen))
+    kits = [k for k in range(3) if k != other]
+    ratio = float(seen[other] / max(seen[kits].min(), 1e-6))
+    if ratio > MAX_THIRD_COLOUR_PRESENCE:
+        return None
+    if min(np.linalg.norm(c3[other] - c3[k]) for k in kits) < min_centre_distance:
+        return None
+    member = l3 != other
+    labels = np.where(l3 == kits[0], 0, 1)
+    centres = c3[kits]
+    spread, centre_dist, separation, small = _kit_stats(X[member], labels[member], centres)
+    if separation < min_separation or centre_dist < min_centre_distance or small < 2:
+        return None
+    return member, centres, spread, separation, c3[other], ratio
+
+
 def cluster_teams(
     track_features: dict[str, list[np.ndarray]],
     min_separation: float = 2.5,
     min_centre_distance: float = 18.0,
     min_track_confidence: float = 0.35,
     max_other_share: float = 1 / 3,
+    presence: dict[str, float] | None = None,
+    allow_third_colour: bool = True,
 ) -> TeamResult:
+    """Two kit-colour groups. If they are not clearly separable, a third shirt colour may be set aside
+    (``allow_third_colour``; not used per shot). ``presence`` (observed frames per track) weighs how often a colour
+    is on screen; without it every track counts once."""
     ids, feats = [], []
     for tid, fs in track_features.items():
         if len(fs) >= MIN_FEATURES_PER_TRACK:
@@ -125,19 +206,30 @@ def cluster_teams(
     cv2.setRNGSeed(7)  # reproducible
     _, labels, centres = cv2.kmeans(X, 2, None, criteria, 8, cv2.KMEANS_PP_CENTERS)
     labels = labels.reshape(-1)
-    d = np.linalg.norm(X[:, None, :] - centres[None, :, :], axis=2)
-    within = np.array([d[labels == k, k].mean() if np.any(labels == k) else 0.0 for k in range(2)])
-    spread = float(max(np.mean(within), 4.0))
-    centre_dist = float(np.linalg.norm(centres[0] - centres[1]))
-    separation = centre_dist / spread
-    small_cluster = min(int(np.sum(labels == 0)), int(np.sum(labels == 1)))
+    spread, centre_dist, separation, small_cluster = _kit_stats(X, labels, centres)
+    member = np.ones(len(ids), bool)
+    third: dict = {}
+    reason = "Two kit-colour groups were clearly separated."
     if separation < min_separation or centre_dist < min_centre_distance or small_cluster < 2:
-        return TeamResult(
-            "unresolved",
-            "Kit colours were not clearly separable in this footage.",
-            {tid: ("unresolved", 0.0) for tid in track_features},
-            separation=round(separation, 3),
-        )
+        weights = np.array([float((presence or {}).get(tid, 1.0)) for tid in ids])
+        found = (_without_third_colour(X, weights, criteria, min_separation, min_centre_distance)
+                 if allow_third_colour else None)
+        if found is None:
+            return TeamResult(
+                "unresolved",
+                "Kit colours were not clearly separable in this footage.",
+                {tid: ("unresolved", 0.0) for tid in track_features},
+                separation=round(separation, 3),
+            )
+        member, centres, spread, separation, third_centre, ratio = found
+        third_lab = third_centre / LAB_WEIGHTS
+        b, g, r = _lab_to_bgr(third_lab)
+        third = {"colour_hex": "#%02x%02x%02x" % (r, g, b), "segments": int((~member).sum()),
+                 "presence_vs_kits": round(ratio, 2)}
+        reason = (f"Two kit-colour groups were clearly separated after setting aside a third shirt colour seen "
+                  f"{ratio:.1f} times as often as the less-seen kit (officials, staff or stewards); its "
+                  f"{third['segments']} track segments stay unresolved.")
+    d = np.linalg.norm(X[:, None, :] - centres[None, :, :], axis=2)
     # Stable naming: team_a is the cluster with the lower L*a*b* lightness.
     order = np.argsort(centres[:, 0])
     names = {int(order[0]): "team_a", int(order[1]): "team_b"}
@@ -146,6 +238,9 @@ def cluster_teams(
     for i, tid in enumerate(ids):
         near, far = sorted(d[i])
         conf = float((far - near) / (far + near + 1e-6))
+        if not member[i]:
+            assignments[tid] = ("unresolved", 0.0)
+            continue
         # Frames whose shirt looks like neither kit: a track that swapped from a player to a referee or
         # keeper keeps a team-like median colour, but a third or more of its frames show the third colour.
         frames = np.stack(track_features[tid]).astype(np.float32) * LAB_WEIGHTS
@@ -158,8 +253,8 @@ def cluster_teams(
     centres_lab = centres / LAB_WEIGHTS
     colours = {names[k]: _lab_to_bgr(centres_lab[k]) for k in range(2)}
     return TeamResult(
-        "resolved", "Two kit-colour groups were clearly separated.", assignments, colours, round(separation, 3),
-        centres_lab={names[k]: centres_lab[k].copy() for k in range(2)},
+        "resolved", reason, assignments, colours, round(separation, 3),
+        centres_lab={names[k]: centres_lab[k].copy() for k in range(2)}, third_colour=third,
     )
 
 
@@ -180,7 +275,7 @@ def cluster_teams_by_shot(
     so an unrelated pair of colours never becomes a "team".
     """
     all_tids = [tid for feats in features_by_shot.values() for tid in feats]
-    per_shot = {sid: cluster_teams(feats) for sid, feats in features_by_shot.items()}
+    per_shot = {sid: cluster_teams(feats, allow_third_colour=False) for sid, feats in features_by_shot.items()}
     resolved = {sid: r for sid, r in per_shot.items() if r.status == "resolved"}
     shots: dict[str, dict] = {
         sid: {"status": r.status, "separation": r.separation} for sid, r in per_shot.items()
