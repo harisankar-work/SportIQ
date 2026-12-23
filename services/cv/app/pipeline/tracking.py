@@ -122,10 +122,15 @@ class Track:
     predicted_box: tuple[float, float, float, float] | None = None
 
     rejoins: int = 0
+    rejoined_at: list[int] = field(default_factory=list)  # observation indices where a rejoin happened
+    # Pieces of a track split at a kit-colour change (pipeline/kit_changes.py): the first keeps the ID,
+    # later ones get "b", "c"... so they still match the number shown in the live preview video.
+    suffix: str = ""
+    split_from: str | None = None
 
     @property
     def track_id(self) -> str:
-        return f"{self.shot_id}_track_{self.local_id:02d}"
+        return f"{self.shot_id}_track_{self.local_id:02d}{self.suffix}"
 
     def last_motion(self) -> tuple[float, float]:
         """Footpoint velocity in px/s over the last few observations (0 when unknown)."""
@@ -236,6 +241,7 @@ class ShotLocalTracker:
             t.predicted_box = d.bbox_xyxy
             t.update(d, timestamp, sample_index, correct=False)
             t.rejoins += 1
+            t.rejoined_at.append(len(t.observations) - 1)
             self.rejoin_count += 1
             if t in self.recently_closed:
                 self.recently_closed.remove(t)
@@ -289,3 +295,23 @@ class ShotLocalTracker:
 
     def all_tracks(self) -> list[Track]:
         return self.finished + self.active
+
+
+def split_track(track: Track, starts: list[int]) -> list[Track]:
+    """Cut a finished track into pieces that start at the given observation indices.
+
+    The first piece keeps the track's ID; the others get the suffixes "b", "c"... and record the ID they
+    were split from. A piece's rejoin count covers only rejoins inside it.
+    """
+    cuts = sorted({i for i in starts if 0 < i < len(track.observations)})
+    if not cuts:
+        return [track]
+    bounds = [0, *cuts, len(track.observations)]
+    pieces = []
+    for n, (a, b) in enumerate(zip(bounds, bounds[1:])):
+        rejoined = [i - a for i in track.rejoined_at if a < i < b]
+        pieces.append(Track(track.local_id, track.shot_id, track.kf, observations=track.observations[a:b],
+                            rejoins=len(rejoined), rejoined_at=rejoined,
+                            suffix=track.suffix + ("" if n == 0 else chr(ord("a") + n)),
+                            split_from=None if n == 0 else track.track_id))
+    return pieces

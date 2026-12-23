@@ -22,7 +22,8 @@ from . import broadcast as BC
 from .camera_motion import CameraMotionEstimator, ShotMotionSummary
 from .sampling import sample_frames
 from .shot_detection import ShotSegmenter, green_ratio
-from .team_clustering import cluster_teams, cluster_teams_by_shot, torso_feature
+from . import kit_changes as KC
+from .team_clustering import TeamResult, cluster_teams, cluster_teams_by_shot, torso_feature
 from .tracking import ShotLocalTracker, TrackerConfig
 
 
@@ -51,6 +52,33 @@ def sample_colour_now(n_observations: int, samples: list, stride: int) -> tuple[
         del samples[1::2]
         stride *= 2
     return True, stride
+
+
+def _grouping_samples(colours: list[tuple[int, np.ndarray | None]]) -> list[np.ndarray]:
+    """The colour samples sample_colour_now would have kept for a track with these per-frame colours."""
+    kept: list[np.ndarray] = []
+    stride = 2
+    for i, colour in colours:
+        due, stride = sample_colour_now(i + 1, kept, stride)
+        if due and colour is not None:
+            kept.append(colour)
+    return kept
+
+
+def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], quality_by_shot: dict[str, str]) -> TeamResult:
+    """Kit grouping of the stable tracks in usable shots: the whole clip first, each shot on its own if
+    that abstains."""
+    eligible_tracks = [t for t in stable_tracks if quality_by_shot.get(t.shot_id) != "unusable"]
+    team = cluster_teams({t.track_id: features.get(t.track_id, []) for t in eligible_tracks})
+    if team.status == "unresolved":
+        # Whole-clip grouping abstained: try each camera shot on its own (see cluster_teams_by_shot).
+        by_shot: dict[str, dict[str, list]] = defaultdict(dict)
+        for t in eligible_tracks:
+            by_shot[t.shot_id][t.track_id] = features.get(t.track_id, [])
+        # Use its result either way: when it abstains, its reason says why (no shot separates,
+        # or shots disagree on the kit pair) and results keep the per-shot statuses.
+        team = cluster_teams_by_shot(by_shot)
+    return team
 
 
 STANDARD_LIMITATIONS = [
@@ -107,9 +135,10 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             rejoin_enabled=enable_rejoin,
         )
     )
-    features: dict[str, list[np.ndarray]] = defaultdict(list)
+    features: dict[str, list[np.ndarray]] = defaultdict(list)  # spread-out samples used for kit grouping
     colour_stride: dict[str, int] = defaultdict(lambda: 2)
-    number_reads: dict[str, list[JN.NumberRead]] = defaultdict(list)
+    colours: dict[str, list[tuple[int, np.ndarray | None]]] = defaultdict(list)  # every frame, for kit changes
+    number_reads: dict[str, list[tuple[int, JN.NumberRead]]] = defaultdict(list)  # (observation index, read)
     digit_classifier = JN.get_classifier() if enable_numbers else None
     trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=15))
     writer: AnnotatedVideoWriter | None = None
@@ -167,16 +196,16 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             ob = t.observations[-1]
             boxes.append((t.track_id, ob.bbox_xyxy, ob.confidence))
             trails[t.track_id].append(tuple(int(v) for v in ob.footpoint))
-            due = False
             if enable_team:
+                feat = torso_feature(f.image, ob.bbox_xyxy)
+                colours[t.track_id].append((len(t.observations) - 1, feat))
                 due, colour_stride[t.track_id] = sample_colour_now(
                     len(t.observations), features[t.track_id], colour_stride[t.track_id])
-            if due:
-                feat = torso_feature(f.image, ob.bbox_xyxy)
-                if feat is not None:
+                if due and feat is not None:
                     features[t.track_id].append(feat)
             if digit_classifier is not None and len(number_reads[t.track_id]) < JN.MAX_READS_PER_TRACK:
-                number_reads[t.track_id].append(JN.read_number(f.image, ob.bbox_xyxy, digit_classifier))
+                number_reads[t.track_id].append(
+                    (len(t.observations) - 1, JN.read_number(f.image, ob.bbox_xyxy, digit_classifier)))
 
         if writer is None:
             h, w = f.image.shape[:2]
@@ -199,6 +228,25 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     repo.update_progress(analysis_id, "building_report", "Grouping kit colours and building the visual report.", 90)
     shots = segmenter.finalize(duration)
     tracks = tracker.all_tracks()
+    # ---------- kit changes ----------
+    # Group once to learn the two kits, cut tracks whose shirt switches from one kit to the other, and
+    # group again below with the pieces (pipeline/kit_changes.py). Only within a track, never across cuts.
+    kit_splits: dict[str, tuple[list[int], list[str]]] = {}
+    if enable_team:
+        quality_by_shot = {s.shot_id: segmenter.classify(s)[1] for s in shots}
+        centres = KC.centres_if_resolved(_group_kits(
+            [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS], features, quality_by_shot))
+        if centres is not None:
+            tracks, kit_splits = KC.split_tracks_at_kit_changes(
+                tracks, colours, centres, max(3, round(KC.MIN_PIECE_SECONDS * sample_fps)),
+                eligible=lambda t: (len(t.observations) >= M.MIN_TRACK_OBSERVATIONS
+                                    and quality_by_shot.get(t.shot_id) != "unusable"))
+            for tid, (cuts, piece_ids) in kit_splits.items():
+                for pid, part in zip(piece_ids, KC.split_samples(colours.pop(tid), cuts)):
+                    colours[pid] = part
+                    features[pid] = _grouping_samples(part)
+                for pid, part in zip(piece_ids, KC.split_samples(number_reads.pop(tid, []), cuts)):
+                    number_reads[pid] = part
     stable = [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS]
     stable_by_shot: dict[str, int] = defaultdict(int)
     for t in stable:
@@ -271,17 +319,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
 
     # ---------- team grouping ----------
     if enable_team:
-        eligible_tracks = [t for t in stable if shot_meta[t.shot_id][1] != "unusable"]
-        eligible = {t.track_id: features.get(t.track_id, []) for t in eligible_tracks}
-        team = cluster_teams(eligible)
-        if team.status == "unresolved":
-            # Whole-clip grouping abstained: try each camera shot on its own (see cluster_teams_by_shot).
-            by_shot: dict[str, dict[str, list]] = defaultdict(dict)
-            for t in eligible_tracks:
-                by_shot[t.shot_id][t.track_id] = features.get(t.track_id, [])
-            # Use its result either way: when it abstains, its reason says why (no shot separates,
-            # or shots disagree on the kit pair) and results keep the per-shot statuses.
-            team = cluster_teams_by_shot(by_shot)
+        team = _group_kits(stable, features, {sid: meta[1] for sid, meta in shot_meta.items()})
     else:
         team = None
 
@@ -294,6 +332,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     pitch_points: list[tuple[float, float]] = []
     observed_seconds_team: dict[str, float] = defaultdict(float)
     interval = 1.0 / sample_fps
+    track_by_id = {t.track_id: t for t in tracks}
     for t in tracks:
         shot_type, quality, H = shot_meta.get(t.shot_id, ("unknown", "unusable", None))
         obs = t.observations
@@ -342,8 +381,9 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "mean_detection_confidence": round(mean_conf, 4),
             "quality_flags": flags,
             "rejoins": t.rejoins,
+            "split_from": t.split_from,
             "stable": len(obs) >= M.MIN_TRACK_OBSERVATIONS,
-            "jersey_number": JN.aggregate_reads(number_reads.get(t.track_id, [])) if enable_numbers else {
+            "jersey_number": JN.aggregate_reads([r for _, r in number_reads.get(t.track_id, [])]) if enable_numbers else {
                 "value": None, "confidence": None, "status": "disabled", "reads": 0, "attempts": 0, "candidates": []},
             "observations": obs_rows,
         })
@@ -512,9 +552,15 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "detector_confidence": conf_threshold,
             "model_name": detector.name,
             "model_version": detector.version,
-            "tracker": "sportiq-bytetrack-style 0.2.0 (shot-local, cv2.KalmanFilter + Hungarian, rejoin within shot)",
+            "tracker": "sportiq-bytetrack-style 0.3.0 (shot-local, cv2.KalmanFilter + Hungarian, rejoin within shot, "
+                       "split at kit-colour changes)",
             "track_rejoin": enable_rejoin,
             "track_rejoins": tracker.rejoin_count,
+            "kit_change_splits": [
+                {"track_id": tid, "pieces": piece_ids,
+                 "at_seconds": [track_by_id[pid].observations[0].timestamp_seconds for pid in piece_ids[1:]]}
+                for tid, (_, piece_ids) in kit_splits.items()
+            ],
             "jersey_number_reader": f"{JN.READER_NAME} {JN.READER_VERSION}" if enable_numbers else None,
             "analysis_width": settings.analysis_width,
             "sampled_frames": sampled,

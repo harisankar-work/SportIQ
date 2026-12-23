@@ -69,6 +69,7 @@ export interface Track {
   mean_detection_confidence: number;
   quality_flags: string[];
   rejoins?: number; // times this segment picked its player back up after losing them (tracker 0.2.0+)
+  split_from?: string | null; // a later piece of a segment cut where the shirt switched kit (tracker 0.3.0+)
   stable: boolean;
   jersey_number?: JerseyNumber;
   observations: Observation[];

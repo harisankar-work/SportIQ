@@ -332,6 +332,64 @@ def test_shirt_colour_samples_cover_the_whole_track():
     assert gaps.max() == gaps.min()  # evenly spaced
 
 
+
+# ---------------- kit changes within a track ----------------
+KIT_A, KIT_B = np.array([60, 180, 160], np.float32), np.array([140, 120, 80], np.float32)
+KITS = np.stack([KIT_A, KIT_B])
+
+
+def _shirts(*runs, seed=5):
+    rng = np.random.default_rng(seed)
+    return np.stack([kit + rng.normal(0, 3, 3) for kit, n in runs for _ in range(n)]).astype(np.float32)
+
+
+def test_kit_change_is_found_where_the_track_swaps_players():
+    from app.pipeline.kit_changes import find_kit_changes
+    assert find_kit_changes(_shirts((KIT_A, 10), (KIT_B, 10)), KITS, 5) == [10]
+    assert find_kit_changes(_shirts((KIT_A, 20)), KITS, 5) == []
+    # Two swaps are both found.
+    assert find_kit_changes(_shirts((KIT_A, 8), (KIT_B, 8), (KIT_A, 8)), KITS, 5) == [8, 16]
+
+
+def test_brief_or_unclear_colour_changes_do_not_cut_a_track():
+    from app.pipeline.kit_changes import find_kit_changes
+    # Three frames of the other kit (an overlap while players cross) are shorter than a piece.
+    assert find_kit_changes(_shirts((KIT_A, 10), (KIT_B, 3), (KIT_A, 10)), KITS, 5) == []
+    # A second half that flickers between both kits (a box holding two players) is not a clear change.
+    flicker = [(KIT_A, 10)] + [(KIT_B, 1), (KIT_A, 1)] * 5
+    assert find_kit_changes(_shirts(*flicker), KITS, 5) == []
+
+
+def test_split_track_keeps_the_id_for_the_first_piece_and_suffixes_the_rest():
+    from app.pipeline.tracking import Observation, Track, split_track
+    obs = [Observation(i * 0.2, (0, 0, 10, 30), 0.9, i) for i in range(12)]
+    t = Track(4, "shot_002", None, observations=obs, rejoins=2, rejoined_at=[3, 9])
+    a, b, c = split_track(t, [5, 8])
+    assert [p.track_id for p in (a, b, c)] == ["shot_002_track_04", "shot_002_track_04b", "shot_002_track_04c"]
+    assert [len(p.observations) for p in (a, b, c)] == [5, 3, 4]
+    assert (a.split_from, b.split_from, c.split_from) == (None, "shot_002_track_04", "shot_002_track_04")
+    assert [p.rejoins for p in (a, b, c)] == [1, 0, 1] and c.rejoined_at == [1]
+    assert split_track(t, []) == [t]
+
+
+def test_tracks_are_split_and_their_samples_follow_the_pieces():
+    from app.pipeline.kit_changes import split_samples, split_tracks_at_kit_changes
+    from app.pipeline.tracking import Observation, Track
+    def track(local_id, n):
+        return Track(local_id, "shot_001", None, observations=[Observation(i * 0.2, (0, 0, 10, 30), 0.9, i) for i in range(n)])
+    swapped, steady, skipped = track(1, 20), track(2, 20), track(3, 20)
+    shirts = _shirts((KIT_A, 10), (KIT_B, 10))
+    colours = {t.track_id: [(i, c) for i, c in enumerate(shirts)] for t in (swapped, skipped)}
+    colours[steady.track_id] = [(i, c) for i, c in enumerate(_shirts((KIT_A, 20)))]
+    colours[swapped.track_id][2] = (2, None)  # frames without a usable torso colour are skipped
+    out, splits = split_tracks_at_kit_changes([swapped, steady, skipped], colours, KITS, 5,
+                                              eligible=lambda t: t is not skipped)
+    assert [t.track_id for t in out] == ["shot_001_track_01", "shot_001_track_01b", "shot_001_track_02", "shot_001_track_03"]
+    assert splits == {"shot_001_track_01": ([10], ["shot_001_track_01", "shot_001_track_01b"])}
+    first, second = split_samples([(1, "r1"), (12, "r2"), (15, "r3")], [10])
+    assert first == [(1, "r1")] and second == [(2, "r2"), (5, "r3")]
+
+
 # ---------------- pitch calibration ----------------
 PITCH = np.array([[0, 0], [105, 0], [105, 68], [0, 68], [52.5, 34]], float)
 

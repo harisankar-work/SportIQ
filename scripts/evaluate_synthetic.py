@@ -226,6 +226,8 @@ def main() -> dict:
         "warning": "Synthetic data only. Not evidence of real-world broadcast accuracy.",
         "pipeline_version": PIPELINE_VERSION,
         "detector": f"{res['analysis']['model_name']} {res['analysis']['model_version']}",
+        "tracker": res["analysis"]["tracker"].split(" (")[0],
+        "kit_change_splits": len(res["analysis"].get("kit_change_splits", [])),
         "sample_fps": res["analysis"]["sample_fps"],
         "detection": {"iou_threshold": IOU, "precision": dp, "recall": dr, "f1": df, "tp": tp, "fp": fp, "fn": fn},
         "tracking": {"mota": round(mota, 4), "idf1": round(idf1, 4), "id_switches": idsw, "gt_identities": len(gids),
