@@ -7,11 +7,14 @@ import { api, apiUrl, fmtSeconds, type JerseyNumbersValue, type MetricValue, typ
 import { Card, InfoTip, QualityBadge, SectionTitle } from "../ui";
 import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
 import { BroadcastView } from "./BroadcastView";
+import { MarkerBar, MarkerList, MarkerPins } from "./EventMarkers";
 import { KitPicker } from "./KitPicker";
 import { PitchCalibrator } from "./PitchCalibrator";
 import { ShotReview } from "./ShotReview";
 import { SquadPanel } from "./SquadPanel";
 import { SHOT_TYPE_LABEL, correctionText } from "@/lib/shots";
+import { addMarker, markersKey, newMarkerSet, parseMarkers, removeMarker, MAX_MARKERS, type Marker, type MarkerSet } from "@/lib/markers";
+import { makeId, type EventType } from "@/lib/tags";
 import { peakFromResults } from "@/lib/tracks";
 import { emptySquads, kitLabel, lookupName, normaliseSquads, storageKey as squadKey, type KitKey, type Squads } from "@/lib/squad";
 
@@ -53,6 +56,28 @@ export function Dashboard({ results }: { results: Results }) {
       localStorage.setItem(squadKey(results.analysis_id), JSON.stringify(s));
     } catch {}
   }, [results.analysis_id]);
+  // Event markers the user adds (Amendment 16): kept per uploaded video, so a re-run of it keeps them.
+  const duration = results.source.duration_seconds;
+  const [markers, setMarkersState] = useState<MarkerSet>(() => {
+    try {
+      const raw = localStorage.getItem(markersKey(results.video_id));
+      const r = raw ? parseMarkers(raw, results.video_id, duration) : null;
+      if (r?.ok) return r.set;
+    } catch {}
+    return newMarkerSet(results.video_id);
+  });
+  const [lastMarkerId, setLastMarkerId] = useState<string | null>(null);
+  const setMarkers = useCallback((s: MarkerSet) => {
+    setMarkersState(s);
+    try {
+      localStorage.setItem(markersKey(results.video_id), JSON.stringify(s));
+    } catch {}
+  }, [results.video_id]);
+  const markNow = (type: EventType) => {
+    const id = makeId();
+    setMarkers(addMarker(markers, type, time, duration, id));
+    setLastMarkerId(id);
+  };
   const readNumbers = useMemo(() => {
     const out: Record<KitKey, number[]> = { team_a: [], team_b: [] };
     const v = m.jersey_numbers?.value as JerseyNumbersValue | null | undefined;
@@ -82,8 +107,11 @@ export function Dashboard({ results }: { results: Results }) {
   }
 
   async function deleteAll() {
-    if (!confirm("Delete the uploaded video, every analysis of it and all generated files? This cannot be undone.")) return;
+    if (!confirm("Delete the uploaded video, every analysis of it, all generated files and your event markers on it? This cannot be undone.")) return;
     await api.deleteVideo(results.video_id);
+    try {
+      localStorage.removeItem(markersKey(results.video_id));
+    } catch {}
     router.push("/analyse");
   }
 
@@ -155,7 +183,16 @@ export function Dashboard({ results }: { results: Results }) {
           </SectionTitle>
           <AnnotatedPlayer results={results} seek={seek} onTime={setTime} highlight={highlight} />
           <div className="mt-5">
-            <ShotTimeline shots={results.shots} duration={results.source.duration_seconds} time={time} onSeek={(t) => goTo(t)} peakByShot={peak?.byShot ?? {}} />
+            <MarkerBar
+              time={time}
+              full={markers.markers.length >= MAX_MARKERS}
+              last={markers.markers.find((x) => x.id === lastMarkerId) ?? null}
+              onAdd={markNow}
+              onUndo={() => lastMarkerId && setMarkers(removeMarker(markers, lastMarkerId))}
+            />
+          </div>
+          <div className="mt-3">
+            <ShotTimeline markers={markers.markers} shots={results.shots} duration={duration} time={time} onSeek={(t) => goTo(t)} peakByShot={peak?.byShot ?? {}} />
             <button
               type="button"
               onClick={() => {
@@ -238,6 +275,8 @@ export function Dashboard({ results }: { results: Results }) {
               </button>
             )}
           </Card>
+
+          <MarkerList results={results} set={markers} onChange={setMarkers} onSeek={(t) => goTo(t)} />
         </div>
       </div>
 
@@ -332,7 +371,7 @@ function Stat({ label, value, quality, tip, sub }: { label: string; value: strin
   );
 }
 
-function ShotTimeline({ shots, duration, time, onSeek, peakByShot }: { shots: Shot[]; duration: number; time: number; onSeek: (t: number) => void; peakByShot: Record<string, number> }) {
+function ShotTimeline({ shots, markers, duration, time, onSeek, peakByShot }: { shots: Shot[]; markers: Marker[]; duration: number; time: number; onSeek: (t: number) => void; peakByShot: Record<string, number> }) {
   const colour = (q: string) => (q === "good" ? "bg-good/70" : q === "limited" ? "bg-limited/70" : "bg-unavail/40");
   return (
     <div>
@@ -344,6 +383,7 @@ function ShotTimeline({ shots, duration, time, onSeek, peakByShot }: { shots: Sh
           <span className="flex items-center gap-1"><span className="h-2 w-3 rounded-sm bg-unavail/40" />Excluded</span>
         </span>
       </div>
+      <MarkerPins markers={markers} duration={duration} onSeek={onSeek} />
       <div className="relative flex h-9 overflow-hidden rounded-lg border border-line">
         {shots.map((s) => (
           <button

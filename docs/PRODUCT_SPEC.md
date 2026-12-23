@@ -102,7 +102,7 @@ Do NOT attempt in the first release:
 - User-assisted team-colour selection (done: Amendment 14, picking the kits by hand).
 - Manual pitch-corner calibration for selected wide shots.
 - Shot-by-shot review and correction (done: Amendment 15; moving, splitting or joining cuts is not included).
-- Timeline event markers (shot, goal, corner, free kick) only where a validated detector exists; otherwise user-labelled/manual markers.
+- Timeline event markers (shot, goal, corner, free kick) only where a validated detector exists; otherwise user-labelled/manual markers (done as manual markers: Amendment 16).
 - CSV export of per-track observations and aggregate metrics.
 - PDF report export.
 - Compare two uploaded clips.
@@ -1334,3 +1334,14 @@ SportIQ types a shot only by the share of grass-coloured pixels: 40% or more is 
   - *Use it anyway:* a shot whose type is normally skipped is used with quality `limited`. It never counts as usable-footage coverage.
 - **What still applies.** The crowd rule (Amendment 12) still sets aside a used shot where one kit group has more than 11 people on screen. Cuts are unchanged: this does not move, split or join shots. The downloadable annotated preview is drawn before shots are judged, so it still shows boxes in every shot.
 - **Results.** Every shot keeps SportIQ's decision in `automatic` (`shot_type`, `quality`). `user_correction` is `null`, or what the user changed (`shot_type`, `use`). `analysis.shot_corrections` lists the corrected shots and any that matched nothing. A limitation names each corrected shot, the timeline marks it "Changed by you", and the broadcast view says when a shot was left out by the user. A person's decision is never shown as an automatic one, and corrected shots are not evidence that shot typing is accurate.
+
+## Amendment 16 (23 Dec 2026): event markers on analysed clips
+
+Release 1.1 lists timeline event markers, only where a validated detector exists, otherwise labelled by the user. SportIQ has no validated event detector, so these are the user's own markers.
+
+- **The flow.** Under the player on an analysis page, a row of buttons marks the moment the player is showing: goal, shot, save, big chance, corner, free kick, foul, offside, cards, substitution or key moment. The last one added can be undone. Markers appear as lettered pins over the shot timeline and as a list. Clicking either pauses the player at that moment, with the track-segment boxes drawn. In the list a marker can be moved by a second, given a note of up to 200 characters, or deleted.
+- **What the list adds.** For each marker it shows the shot it falls in and how many track segments are on screen on the nearest analysed frame, or that the shot was left out of the analysis. Nothing is worked out about the event itself: not who took part, which team, or whether it happened.
+- **Always the user's.** The list and exports say markers were added by the user, and the page says SportIQ does not detect events. Markers are never counted into a metric, written into the results or drawn into the broadcast video.
+- **Storage.** Markers stay in the browser's local storage and are never sent to the API. They are kept per uploaded video, not per analysis, so re-running with picked kits or corrected shots keeps them. "Delete video" deletes them too. At most 500 per video.
+- **Export and import.** CSV and JSON (`sportiq-markers/1`). Uploading the same clip again gives it a new ID, so markers from another upload can be imported after a warning. A file with a marker past the end of the video is refused.
+- **Related changes.** The YouTube tagger gains "Free kick" (K). When the original upload is gone and the page falls back to the annotated preview, that player now follows timeline clicks too.
