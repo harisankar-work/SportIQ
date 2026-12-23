@@ -498,6 +498,39 @@ def test_crowded_shot_is_set_aside_and_the_kits_are_grouped_again():
     assert alone.crowded_shots and alone.status == "insufficient_data" and "more people on screen at once" in alone.reason
 
 
+def test_team_with_a_goalkeeper_in_a_third_colour_is_not_a_crowd():
+    # Match play: 11 maroon players, 11 yellow players and two keepers in light blue whose colour is nearer to
+    # maroon. The maroon group reaches 13 on screen, but leaving out the third colour brings it back to a team.
+    # Shirts vary from player to player, roughly as on the World Cup clip (light, stripes, skin).
+    from types import SimpleNamespace
+    from app.pipeline.runner import _group_kits
+    rng = np.random.default_rng(3)
+    times = [i / 5 for i in range(10)]
+    def track(tid, centre, varies=(3, 1, 2)):
+        obs = [SimpleNamespace(timestamp_seconds=t) for t in times]
+        shirt = np.array(centre, np.float32) + rng.normal(0, 1, 3) * varies
+        return SimpleNamespace(track_id=tid, shot_id="play", observations=obs), \
+            [shirt + rng.normal(0, 2.0, 3) for _ in range(4)]
+    made = [track(f"m{i}", (155, 121, 168), (7, 5, 4)) for i in range(11)] + [track(f"y{i}", (230, 101, 206)) for i in range(11)]
+    made += [track(f"k{i}", (185, 102, 150)) for i in range(2)]
+    tracks = [t for t, _ in made]
+    feats = {t.track_id: f for t, f in made}
+    two = cluster_teams(feats)
+    assert two.status == "resolved" and two.assignments["k0"][0] == two.assignments["m0"][0]  # the false crowd
+    team = _group_kits(tracks, feats, {"play": "good"}, sample_fps=5.0)
+    groups = {tid: lab for tid, (lab, _) in team.assignments.items()}
+    assert team.status == "resolved" and team.crowded_shots == {} and team.third_colour["segments"] == 2
+    assert groups["k0"] == groups["k1"] == "unresolved"
+    assert {groups[f"m{i}"] for i in range(11)} == {"team_a"} and {groups[f"y{i}"] for i in range(11)} == {"team_b"}
+    # A crowd that really wears the kit's colour is still a crowd: the second look does not clear it.
+    more = [track(f"x{i}", (155, 121, 168), (7, 5, 4)) for i in range(4)]
+    crowd = _group_kits(tracks + [t for t, _ in more], feats | {t.track_id: f for t, f in more}, {"play": "good"}, 5.0)
+    assert crowd.status != "resolved" and set(crowd.crowded_shots) == {"play"}
+    # Without a crowd the second look never runs, even with a third colour there.
+    calm = _group_kits([t for t in tracks if t.track_id not in ("m0", "m1")], feats, {"play": "good"}, sample_fps=5.0)
+    assert calm.status == "resolved" and calm.third_colour == {}
+
+
 def _kits_with_officials():
     # White and yellow kits (colours measured on the Real Madrid-Juventus clip) and a varied group of officials
     # and staff between them that blurs both kits: two groups are not clearly separable.

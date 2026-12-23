@@ -31,7 +31,6 @@ All ten user steps of the spec's definition of done (section 18) are available i
 ## What does not work well
 
 - **Following one person for long.** Tracks still break when players cross, bunch up or blur. A clip has many more track segments than players: 232 in the 105-second NK Nafta clip.
-- **Kit groups on the World Cup demo clip.** With tracker 0.4.0 the automatic grouping gives up on this clip. See "Found and left as is".
 - **Small video.** Below 720 lines most players in wide views are missed (table below). The app now says so.
 - **Shirt numbers.** Few are read, and only when players are large on screen. The three demo clips gave three, one and none.
 - **Officials, stewards and bench staff** are boxed like players, and can join a kit group of a similar colour.
@@ -89,11 +88,11 @@ Six pictures from the annotated video of each demo clip, and the results of the 
 - The printed report had pale text on white.
 - The privacy page and model card predated squad lists, and the help text for shirt numbers gave the old limit of three agreeing frames instead of four.
 
-## Found and left as is
+## Found here, fixed afterwards
 
-**World Cup clip, automatic kit groups.** The crowd rule (Amendment 12) sets a shot aside when one kit colour has more than 11 people on screen for a second. With tracker 0.4.0 more people keep a steady track, and the maroon group reaches 12 to 13 in 11 sampled frames, because the two officials in black and the goalkeeper in light blue are nearest to it. This is match play, so the rule is wrong here, and the clip has only one shot, so no kit groups are left. The two kits themselves separate clearly (5.99, where 2.5 is needed).
+**World Cup clip, automatic kit groups. Fixed the same day by Amendment 20 in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).** As found in this check: The crowd rule (Amendment 12) sets a shot aside when one kit colour has more than 11 people on screen for a second. With tracker 0.4.0 more people keep a steady track, and the maroon group reaches 12 to 13 in 11 sampled frames, because the two officials in black and the goalkeeper in light blue are nearest to it. This is match play, so the rule is wrong here, and the clip has only one shot, so no kit groups are left. The two kits themselves separate clearly (5.99, where 2.5 is needed).
 
-Picking the kits by hand works: the same clip with four picked players gives 13 and 13 segments, with 11 unresolved. The limit was not raised to make this clip pass, because that would be fitting the rule to one demo clip. A proper fix is to keep people far from both kits out of the groups before counting, developed on several clips.
+Picking the kits by hand works: the same clip with four picked players gives 13 and 13 segments, with 11 unresolved. The limit was not raised to make this clip pass, because that would be fitting the rule to one demo clip.
 
 ## Security and privacy checks
 

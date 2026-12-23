@@ -96,6 +96,9 @@ def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], qual
     A shot where one kit group has more people on screen at once than a team fields is not match play (a
     ceremony, a bench): the whole shot is set aside, its tracks stay unresolved, and the rest are grouped again,
     so those people neither become a team nor pull a kit colour towards theirs (team_clustering.crowded_kit_groups).
+
+    Before a shot is set aside, a second look checks whether the crowd is a team plus people in a third shirt colour
+    (a goalkeeper, officials) who were nearest to its kit: if leaving those out clears the shot, it is match play.
     """
     eligible_tracks = [t for t in stable_tracks if quality_by_shot.get(t.shot_id) != "unusable"]
     appearances = {t.track_id: (t.shot_id, [o.timestamp_seconds for o in t.observations]) for t in eligible_tracks}
@@ -105,6 +108,15 @@ def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], qual
     for _ in range(CROWD_ROUNDS):
         team = _cluster_kits([t for t in eligible_tracks if t.track_id not in set_aside], features, kit_samples)
         crowded = TC.crowded_kit_groups(team.assignments, appearances, min_frames)
+        if crowded and kit_samples is None and team.method == "global" and not team.third_colour:
+            left = [t for t in eligible_tracks if t.track_id not in set_aside]
+            second = cluster_teams({t.track_id: features.get(t.track_id, []) for t in left},
+                                   presence={t.track_id: float(len(t.observations)) for t in left},
+                                   try_third_colour=True)
+            if second.third_colour:
+                still = TC.crowded_kit_groups(second.assignments, appearances, min_frames)
+                if {shot_id for shot_id, _ in still} < {shot_id for shot_id, _ in crowded}:
+                    team, crowded = second, still
         crowded_ids = {shot_id for shot_id, _ in crowded}
         newly = {tid for tid in team.assignments if appearances[tid][0] in crowded_ids}
         if not newly:
