@@ -53,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "opencv_version": cv2.__version__,
             "ffprobe_available": shutil.which("ffprobe") is not None,
             "detector": settings.detector,
+            "detector_fallback": settings.detector_fallback,
             "worker": "embedded" if w else "external",
             "worker_alive": bool(w and w.is_alive()) if w else None,
             "youtube_metadata_api": settings.youtube_api_key is not None,

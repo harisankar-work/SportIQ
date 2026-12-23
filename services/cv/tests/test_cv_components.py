@@ -1,7 +1,14 @@
 import numpy as np
 import pytest
 
-from app.pipeline.detection import Detection, PitchBlobDetector, footpoint_of
+import math
+from pathlib import Path
+
+import cv2
+
+from app.config import DEFAULT_YOLOX_MODEL, load_settings
+from app.pipeline.detection import (Detection, PitchBlobDetector, YoloxDetector, decode_yolox, footpoint_of,
+                                    yolox_grids)
 from app.pipeline.pitch_calibration import CalibrationError, calibrate, image_to_pitch
 from app.pipeline.shot_detection import ShotConfig, ShotSegmenter
 from app.pipeline.team_clustering import cluster_teams, cluster_teams_by_shot
@@ -57,6 +64,108 @@ def test_pitch_blob_detector_finds_players_and_ignores_closeups():
     assert len(dets) == 3
     assert all(0 <= d.confidence <= 1 for d in dets)
     assert PitchBlobDetector().predict(solid(RED, 360, 640)) == []
+
+
+def test_yolox_grids_cover_every_output_row():
+    grids, strides = yolox_grids(640, 640)
+    assert grids.shape == (8400, 2) and strides.shape == (8400, 1)
+    assert grids[0].tolist() == [0, 0] and strides[0, 0] == 8
+    assert grids[80].tolist() == [0, 1]  # second row of the stride-8 grid
+    assert grids[-1].tolist() == [19, 19] and strides[-1, 0] == 32
+    assert yolox_grids(544, 960)[0].shape[0] == 68 * 120 + 34 * 60 + 17 * 30  # non-square input
+
+
+def _yolox_row(raw, grids, strides, cx, cy, w, h, score, stride=8):
+    """Write a raw YOLOX row that decodes to a person box centred at (cx, cy), w x h, in input pixels."""
+    gx, gy = int(cx // stride), int(cy // stride)
+    i = int(np.flatnonzero((strides[:, 0] == stride) & (grids[:, 0] == gx) & (grids[:, 1] == gy))[0])
+    raw[i, :4] = (cx / stride - gx, cy / stride - gy, math.log(w / stride), math.log(h / stride))
+    raw[i, 4], raw[i, 5] = 1.0, score  # objectness x person score = score
+    return i
+
+
+def test_decode_yolox_turns_raw_rows_into_person_boxes():
+    grids, strides = yolox_grids(640, 640)
+    raw = np.zeros((8400, 85), np.float32)
+    _yolox_row(raw, grids, strides, 28.0, 20.0, 32.0, 64.0, 0.72)
+    _yolox_row(raw, grids, strides, 400.0, 300.0, 64.0, 128.0, 0.6, stride=32)
+    _yolox_row(raw, grids, strides, 200.0, 200.0, 20.0, 40.0, 0.05)  # below min_score
+    boxes, scores = decode_yolox(raw, grids, strides, min_score=0.1)
+    assert scores.tolist() == pytest.approx([0.72, 0.6])
+    assert boxes[0].tolist() == pytest.approx([12, -12, 44, 52])
+    assert boxes[1].tolist() == pytest.approx([368, 236, 432, 364])
+    raw[:, 6] = 0.9  # another class scoring high does not count as a person
+    assert decode_yolox(raw, grids, strides, class_index=0, min_score=0.1)[1].size == 2
+
+
+class _FakeYoloxNet:
+    """Stands in for cv2.dnn: returns rows placed in frame coordinates, mapped into the model input."""
+
+    def __init__(self, people, band_top, scale):
+        self.people, self.band_top, self.scale = people, band_top, scale
+        self.input_shape = None
+
+    def setInput(self, blob):
+        self.input_shape = blob.shape
+
+    def forward(self):
+        _, _, H, W = self.input_shape
+        grids, strides = yolox_grids(H, W)
+        raw = np.zeros((grids.shape[0], 85), np.float32)
+        for (x1, y1, x2, y2), score in self.people:
+            cx, cy = (x1 + x2) / 2 * self.scale, ((y1 + y2) / 2 - self.band_top) * self.scale
+            _yolox_row(raw, grids, strides, cx, cy, (x2 - x1) * self.scale, (y2 - y1) * self.scale, score)
+        return raw[None]
+
+
+def test_yolox_detector_keeps_people_on_the_pitch_and_maps_boxes_back():
+    img = solid(GREEN, 360, 640)
+    img[:120] = (128, 128, 128)  # stands above the pitch
+    # The pitch starts at row 120, so the model sees rows from 120 - 0.1 * 360 = 84 down.
+    net = _FakeYoloxNet([((300, 200, 316, 240), 0.81),  # a player on the pitch
+                         ((500, 86, 512, 100), 0.81)],  # a spectator: feet in the stands
+                        band_top=84, scale=0.75)
+    det = YoloxDetector("stand-in.onnx", scale=0.75, net=net)
+    dets = det.predict(img)
+    assert net.input_shape == (1, 3, 224, 480)  # 276 x 640 band at 0.75, rounded up to multiples of 32
+    assert len(dets) == 1
+    assert dets[0].bbox_xyxy == pytest.approx((300, 200, 316, 240), abs=0.5)
+    assert dets[0].confidence == pytest.approx(0.81)
+    assert det.predict(solid(RED, 360, 640)) == []  # no pitch in view: no boxes
+
+
+def test_detector_auto_falls_back_when_yolox_weights_are_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTIQ_YOLOX_MODEL_PATH", str(tmp_path / "missing.onnx"))
+    monkeypatch.setenv("SPORTIQ_DETECTOR", "auto")
+    s = load_settings()
+    assert s.detector == "pitch_blob" and s.yolox_model_path is None and "not installed" in s.detector_fallback
+    weights = tmp_path / "yolox.onnx"
+    weights.write_bytes(b"stand-in")
+    monkeypatch.setenv("SPORTIQ_YOLOX_MODEL_PATH", str(weights))
+    s = load_settings()
+    assert s.detector == "yolox" and s.yolox_model_path == str(weights) and s.detector_fallback is None
+    monkeypatch.setenv("SPORTIQ_DETECTOR", "yolox")
+    monkeypatch.setenv("SPORTIQ_YOLOX_MODEL_PATH", str(tmp_path / "missing.onnx"))
+    with pytest.raises(ValueError, match="fetch_models"):
+        load_settings()
+
+
+_NAFTA = DEFAULT_YOLOX_MODEL.parents[1] / "demo_clips" / "nafta_rakoczi.webm"
+
+
+@pytest.mark.skipif(not (DEFAULT_YOLOX_MODEL.is_file() and _NAFTA.is_file()),
+                    reason="needs the YOLOX weights (scripts/fetch_models.py) and the demo clips (scripts/fetch_demo_clips.py)")
+def test_yolox_finds_the_players_on_a_real_demo_frame():
+    # Hand-checked frame (docs/EVALUATION.md): 3.8 s into the Nafta clip, about 21 people on the pitch.
+    cap = cv2.VideoCapture(str(_NAFTA))
+    cap.set(cv2.CAP_PROP_POS_MSEC, 3800)
+    ok, frame = cap.read()
+    cap.release()
+    assert ok
+    frame = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+    dets = [d for d in YoloxDetector(DEFAULT_YOLOX_MODEL).predict(frame) if d.confidence >= 0.35]
+    assert 17 <= len(dets) <= 24
+    assert all(d.bbox_xyxy[3] > 250 for d in dets)  # nobody in the stands or the trees
 
 
 def test_trees_behind_the_pitch_are_not_players():

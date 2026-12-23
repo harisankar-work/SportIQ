@@ -193,6 +193,8 @@ def create_analysis(body: AnalysisCreate, request: Request):
     cfg = body.config.model_dump(exclude_none=True)
     if cfg.get("detector") == "onnx" and not settings.onnx_model_path:
         raise HTTPException(400, "The ONNX detector is not configured on this server.")
+    if cfg.get("detector") == "yolox" and not settings.yolox_model_path:
+        raise HTTPException(400, "The YOLOX detector's weights are not installed on this server.")
     a = repo.create_analysis(body.video_id, cfg)
     return {"analysis_id": a["id"], "status": a["status"]}
 

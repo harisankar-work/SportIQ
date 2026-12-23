@@ -8,11 +8,14 @@
 | Held-out **real** broadcast footage: detection | ❌ Not yet: needs licensed, labelled footage (see DATA_SOURCES.md) |
 | Held-out real footage: tracking (HOTA/IDF1/MOTA) | ❌ Not yet: needs tracking ground truth (e.g. SoccerNet-Tracking, subject to its terms) |
 | Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
-| Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips, 3 on the current demo clips, below); needs footage with per-track shirt-number labels |
+| Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
+| Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
 **The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
 
-## Synthetic clip results (pipeline 0.1.0, detector 0.4.0, tracker 0.3.0, number reader 0.2.0, 23 Dec 2026)
+## Synthetic clip results (pipeline 0.1.0, blob detector 0.4.0, tracker 0.3.0, number reader 0.2.0, 23 Dec 2026)
+
+These reference numbers use the classical blob detector. The default detector on real footage is now YOLOX-S when its weights are installed (Amendment 11); its synthetic run is a wiring check only and is reported after the table.
 
 Clip (generator v2.0): 40 s, 1280×720, 25 fps, 7 shots. A regulation pitch is rendered top-down and warped through a known camera homography, so pans and zooms are geometrically consistent and every player has a true pitch position. Two wide shots show two 11-player teams plus a referee while the camera pans (one shot with team A building an attack, one with team B pressing). Two closer shots show 8 numbered players each, with several numbers in both, and there are three "replay" cutaways. Analysed at 5 fps with the default `opencv-pitch-blob` detector, confidence 0.35. The run uses the generator's landmarks as pitch calibration, exactly as the demo button does. The closer shots are mostly grass, so the shot classifier labels them "wide".
 
@@ -28,7 +31,9 @@ Clip (generator v2.0): 40 s, 1280×720, 25 fps, 7 shots. A regulation pitch is r
 | | False reads on players too small to read · correct cross-shot links | 0 · 4 of 4 |
 | Pitch projection | Median / 90th percentile / max error of projected footpoints | 0.26 m / 1.58 m / 1.72 m (2,593 observations, 4 calibrated shots, 0 lost camera frames) |
 | Coverage | Usable footage | 82.5% (cutaways excluded) |
-| Runtime | Wall time · per source minute | 93.8 s · 141 s/min, measured with the laptop on battery power. Earlier runs on this machine took 34–104 s. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. A profile of an earlier run puts most of the time in VP8 encoding of the broadcast view, which did not change; detection took about 7 s. Times include **the broadcast-view render**. CPU reported as "Intel64 Family 6 Model 197", Windows 11, Python 3.12, single process. |
+| Runtime | Wall time · per source minute | 74.9 s · 112 s/min, measured with the laptop on battery power. Earlier runs on this machine took 34–104 s. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
+
+**YOLOX-S on the synthetic clip** (`evaluate_synthetic.py --detector yolox` → `docs/evaluation_synthetic_yolox.json`): precision / recall / F1 0.996 / 0.704 / 0.825, MOTA / IDF1 0.696 / 0.800, 14 ID switches, 31 of 60 identities mostly tracked and 16 mostly lost, no shirt numbers. The players here are flat drawn shapes; YOLOX, trained on photographs, finds most of them in the wide shots but none of the larger figures in the medium shots, which is also where every readable number is. This says nothing about real footage in either direction; it shows that the decoder, the pitch filter and the rest of the pipeline run end to end. Runtime 134.7 s against 74.9 s with the blob detector, both including the overlay video.
 
 What the numbers mean:
 - **Rejoining lost tracks** (tracker 0.2.0) hands a new detection back to a track of the same shot that lost its player in the last 1.6 s, when it is where that player should be, about the same size, and in the same kit colour. On this clip it cut ID switches from 22 to 10 and predicted tracks from 94 to 82, and raised IDF1 from 0.938 to 0.964, with no change to kit-colour accuracy or shirt numbers. The rejoin rules were written before this run and not tuned on it. Tracks still never cross a camera cut.
@@ -100,6 +105,48 @@ Across the whole Nafta clip, crop montages (one crop per segment) were labelled 
 Shirt numbers, hand-checked against crops: reader 0.1.0 after the lone-"1" rule reported 3 numbers, 1 correct (Benzema's 9). Reader 0.2.0 with detector 0.4.0 reports 4, all correct: Ronaldo's 7, Benzema's 9 and a 23 for Real Madrid, and 18 on the Nafta clip. Four reads is far too few to call the reader reliable. The originals are still verified against Commons' checksums. The hand checks themselves are not automated.
 
 **Re-encoding changes results.** A rebuilt Real Madrid–Juventus clip had the same 5,255 frames but pixels 2–7 levels off on average, and the detector kept 129 stable tracks instead of 170. The per-shot kit vote then flipped: only the ceremony shot and the kick-off shot resolved, they disagreed, and the clearer ceremony pair (white bibs) was used as the team kits. Amendment 6 makes this case abstain: re-analysing the same file, both shots are marked `conflicting`, every kit is `unresolved` and the limitation explains why; the shirt number (9) is unchanged. The World Cup and Ronaldo clips gave identical results after rebuilding. Small encoding differences moving a result this much is itself a finding: kit grouping on this footage is fragile.
+
+## Learned detector (YOLOX-S) on the demo clips (23 Dec 2026)
+
+YOLOX-S (Apache-2.0, OpenCV model zoo, run with `cv2.dnn`; Amendment 11) against the blob detector 0.4.0, both with tracker 0.3.0 and reader 0.2.0, on the three demo clips. This is a hand check, not a labelled evaluation.
+
+**Choosing how to run it.** The model sees the band of the frame from just above the pitch to the bottom, resized to a fraction of the 1280-px analysis width. On 12 wide frames (5 NK Nafta, 4 World Cup, 3 Real Madrid–Juventus; measured on this laptop on battery, people on the pitch at confidence ≥ 0.35, compared with the boxes found at full scale, IoU ≥ 0.5; boxes not checked by hand except on the World Cup frame at 14.4 s):
+
+| Setting | Boxes found | Full-scale boxes missed | Detector time per frame (median) |
+|---|---|---|---|
+| Scale 1.0 (1280 px wide) | 152 | — | 1,015 ms |
+| **Scale 0.75 (default)** | 154 | 6 | 537 ms |
+| Scale 0.625 | 139 | 24 | 423 ms |
+| Scale 0.5 (the same pixel scale as the whole frame squeezed into the usual 640 × 640 input) | 109 | 53 | 302 ms |
+| int8 model at scale 0.75 | 147 | 12 | 432 ms |
+
+At scale 0.5 the four World Cup frames gave 1 to 10 boxes where scale 0.75 gave 8 to 21, so the usual 640 input is not enough for broadcast wide shots. Scale 0.75 finds nearly everything scale 1.0 finds in half the time. The int8 model is 20% faster but misses twice as many, so the float model is used. BGR and RGB input gave about the same counts; BGR is what the official YOLOX preprocessing uses. The pipeline's detection threshold (0.35) is unchanged; it has not been tuned for YOLOX.
+
+**The overlay video costs more than the detector on short clips.** The World Cup clip (22 s) took 116 s with the broadcast-view video and 55 s without it (`enable_broadcast_render: false`), with identical track segments: the VP8 encoding of the overlay video is more than half of the run.
+
+| Clip | Track segments | Median segment | Most on screen at once | Shirt numbers | Analysis time |
+|---|---|---|---|---|---|
+| World Cup 2022 (Qatar–Ecuador) | 39 (blob: 53) | 6.2 s (3.4 s) | 20 (21) | none (none) | 104 s (76 s) |
+| Real Madrid–Juventus | 203 (124) | 2.8 s (1.4 s) | 30 (12) | 7 (7, 9, 23) | 528 s (387 s) |
+| NK Nafta–Kaposvári Rákóczi | 305 (252) | 2.8 s (2.4 s) | 20 (14) | 33, 33, 18, 18, 8 (18) | 722 s (460 s) |
+
+Segments last longer on every clip: YOLOX boxes are steadier from frame to frame, so the tracker loses players less often. Analysis times are wall times on this laptop, on battery; the detector alone takes about 0.5 s a frame against 0.1–0.2 s for the blob detector.
+
+**Crop montages.** Every grouped track segment was labelled by hand from three crops (at a quarter, half and three quarters of its length, which also shows swaps), for both detectors:
+
+| Clip | Grouped segments | Mostly the other kit, an official, or not a person | Players of both teams in one box, or a swap |
+|---|---|---|---|
+| NK Nafta, YOLOX | 227 | about 10 | about 20 |
+| NK Nafta, blob | 175 | about 15 | about 25 |
+| World Cup, YOLOX | 32 | 4 (3 segments of the referee and an assistant referee in black, in the maroon group; 1 maroon player in the yellow group) | 2 |
+| World Cup, blob | 40 | 6 (3 goal frames or nets, 2 goalkeeper segments in the maroon group, 1 dark blur) | about 2 |
+| Real Madrid–Juventus, YOLOX | 131 | about 66: 58 segments of pre-match ceremony volunteers in light grey jackets and about 3 of bench staff in the white group, 1 of stewards in hi-vis vests in the yellow group, about 4 yellow players in the white group | about 16 |
+| Real Madrid–Juventus, blob | 63 | about 22: 9 segments of ceremony volunteers, about 6 blur streaks, referees, and players of one team in the other's group | about 13 |
+
+- **Better:** in the kit groups, no YOLOX segment is grass, a pitch line, a goal frame or a blur streak, which were most of the blob detector's non-people. Players standing close together get one box each (the blob detector merged them), far players and goalkeepers are found (goalkeepers are left unresolved, as they should be), and there are more segments of real players in the right kit group on Real Madrid–Juventus (about 45 against about 28).
+- **Worse:** YOLOX boxes every person on the grass, not only players. On Real Madrid–Juventus the pre-match ceremony (about 28 volunteers holding the centre-circle banner, the busiest frame at 38 s) and the bench end up mostly in the white kit group, because their jackets are close to Real Madrid's white; the referee and assistant referee in black join Qatar's maroon on the World Cup clip. Kit grouping looks at the shirt only, so it cannot tell them apart. Boxes holding a player from each team remain the main error during play.
+- **Busiest frames.** World Cup at 14.4 s: 20 boxes, all players; 19 in the right group and one maroon player in the yellow group; one yellow player, the goalkeeper and an assistant referee missed. Nafta at 3.6 s: 20 boxes, all people on the pitch, including the assistant referee and a player cut off at the frame edge; two players the blob detector boxed together are separate.
+- **Shirt numbers:** 6 reads, 5 correct (33 twice and 18 twice on Nafta, Ronaldo's 7); one Nafta 12 was read as 8. Benzema's 9 and the 23 read with the blob detector were not read this time. Still far too few reads to call the reader reliable.
 
 ## Methodology
 

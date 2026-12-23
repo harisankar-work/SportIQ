@@ -92,9 +92,9 @@
     "coverage_ratio": 0.825
   },
   "runtime": {
-    "seconds": 93.78,
+    "seconds": 74.87,
     "source_seconds": 40.0,
-    "seconds_per_source_minute": 140.68,
+    "seconds_per_source_minute": 112.3,
     "includes": "analysis + broadcast-view rendering (VP8 encoding dominates the render)",
     "machine": "Intel64 Family 6 Model 197 Stepping 2, GenuineIntel \u00b7 Windows 11 \u00b7 Python 3.12.10"
   }

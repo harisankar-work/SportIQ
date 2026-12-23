@@ -7,6 +7,8 @@ import pytest
 _TMP = Path(tempfile.mkdtemp(prefix="sportiq-test-"))
 os.environ["SPORTIQ_DATA_DIR"] = str(_TMP / "default")
 os.environ.setdefault("SPORTIQ_EMBEDDED_WORKER", "false")
+# Tests must not depend on whether the YOLOX weights happen to be installed (scripts/fetch_models.py).
+os.environ.setdefault("SPORTIQ_DETECTOR", "pitch_blob")
 os.environ.pop("YOUTUBE_DATA_API_KEY", None)
 
 

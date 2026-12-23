@@ -1,0 +1,101 @@
+{
+  "dataset": "SportIQ synthetic clip v2.0 (OpenCV-rendered, 40 s, 1280x720, 25 fps, 6 cuts, two 11-player teams + referee on a panning wide camera, 8 numbered players per closer shot)",
+  "warning": "Synthetic data only. Not evidence of real-world broadcast accuracy. The synthetic players are drawn shapes; YOLOX is trained on photographs of people and is not expected to find most of them, so this run checks the wiring only.",
+  "pipeline_version": "0.1.0",
+  "detector": "opencv-dnn-yolox-s 0.1.0",
+  "tracker": "sportiq-bytetrack-style 0.3.0",
+  "kit_change_splits": 0,
+  "sample_fps": 5.0,
+  "detection": {
+    "iou_threshold": 0.5,
+    "precision": 0.9958,
+    "recall": 0.7042,
+    "f1": 0.825,
+    "tp": 1876,
+    "fp": 8,
+    "fn": 788
+  },
+  "tracking": {
+    "mota": 0.6959,
+    "idf1": 0.7999,
+    "id_switches": 14,
+    "gt_identities": 60,
+    "predicted_tracks": 53,
+    "mostly_tracked": 31,
+    "mostly_lost": 16
+  },
+  "shot_boundaries": {
+    "tolerance_s": 0.5,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "predicted": [
+      9.0,
+      12.0,
+      24.0,
+      26.0,
+      32.0,
+      34.0
+    ],
+    "truth": [
+      9.0,
+      12.0,
+      24.0,
+      26.0,
+      32.0,
+      34.0
+    ]
+  },
+  "team_colour": {
+    "status": "resolved",
+    "tracks_assigned": 42,
+    "accuracy_on_assigned": 1.0,
+    "abstained_tracks": 6,
+    "abstention_rate": 0.125
+  },
+  "jersey_numbers": {
+    "reader": "sportiq-opencv-digit-knn 0.2.0",
+    "note": "Demo digits use an OpenCV Hershey font, the same family the reader is trained on, so this flatters the reader.",
+    "tracks_with_number": 0,
+    "precision": null,
+    "readable_tracks": 0,
+    "recall_on_readable": null,
+    "false_reads_on_small_players": 0,
+    "cross_shot_groups": 0,
+    "cross_shot_groups_correct": 0
+  },
+  "pitch_projection": {
+    "method": "one landmark calibration per wide shot (generator geometry) + KLT/RANSAC camera-motion tracking; footpoint = bbox bottom centre",
+    "note": "Calibration landmarks come from the generator, so this measures camera tracking and footpoint error, not a person's clicking accuracy.",
+    "calibrated_shots": 4,
+    "lost_camera_frames": 0,
+    "matched_observations_projected": 1876,
+    "median_error_m": 0.371,
+    "p90_error_m": 0.502,
+    "max_error_m": 2.28
+  },
+  "broadcast_render": {
+    "status": "rendered",
+    "renderer": "sportiq-broadcast 1.0.0",
+    "codec": "VP80",
+    "fps": 12.5,
+    "size": [
+      1280,
+      720
+    ],
+    "mini_map": "calibrated_shots_only"
+  },
+  "coverage": {
+    "analysed_seconds": 40.0,
+    "usable_shot_seconds": 21.0,
+    "wide_shot_seconds": 33.0,
+    "coverage_ratio": 0.525
+  },
+  "runtime": {
+    "seconds": 134.69,
+    "source_seconds": 40.0,
+    "seconds_per_source_minute": 202.03,
+    "includes": "analysis + broadcast-view rendering (VP8 encoding dominates the render)",
+    "machine": "Intel64 Family 6 Model 197 Stepping 2, GenuineIntel \u00b7 Windows 11 \u00b7 Python 3.12.10"
+  }
+}

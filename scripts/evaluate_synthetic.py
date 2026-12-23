@@ -13,13 +13,21 @@ IMPORTANT: the synthetic clip is drawn with OpenCV. These numbers check that the
 pipeline is wired correctly and catch regressions; they are NOT evidence of
 accuracy on real broadcast footage. See docs/EVALUATION.md.
 
+The reference numbers use the classical pitch-blob detector. The synthetic players
+are drawn shapes, and a detector trained on photographs of people (YOLOX, the
+default when its weights are installed) does not see most of them, so its run
+here (--detector yolox, written to evaluation_synthetic_yolox.json) checks the
+wiring only and says nothing about real footage either.
+
 Usage (from repo root):
   services/cv/.venv/Scripts/python scripts/evaluate_synthetic.py      # Windows
   services/cv/.venv/bin/python scripts/evaluate_synthetic.py          # macOS/Linux
+  ... evaluate_synthetic.py --detector yolox                          # needs scripts/fetch_models.py
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import platform
 import shutil
@@ -63,12 +71,18 @@ def prf(tp, fp, fn):
     return round(p, 4), round(r, 4), round(2 * p * r / (p + r) if p + r else 0.0, 4)
 
 
-def main() -> dict:
+DETECTOR_OUTPUTS = {"pitch_blob": "evaluation_synthetic.json", "yolox": "evaluation_synthetic_yolox.json"}
+
+
+def main(detector: str = "pitch_blob") -> dict:
+    base = load_settings()
+    if detector == "yolox" and not base.yolox_model_path:
+        raise SystemExit("YOLOX weights are not installed; run scripts/fetch_models.py first.")
     work = Path(tempfile.mkdtemp(prefix="sportiq-eval-"))
     clip = ensure_demo_clip(work / "demo")
     truth = json.loads(next((work / "demo").glob("*.groundtruth.json")).read_text())
 
-    settings = replace(load_settings(), data_dir=work / "data", embedded_worker=False)
+    settings = replace(base, data_dir=work / "data", embedded_worker=False, detector=detector, detector_fallback=None)
     repo = Repository(settings.data_dir)
     vid = new_id("vid")
     dest = repo.video_path(vid, "webm")
@@ -264,7 +278,10 @@ def main() -> dict:
                     "includes": "analysis + broadcast-view rendering (VP8 encoding dominates the render)",
                     "machine": f"{platform.processor() or platform.machine()} · {platform.system()} {platform.release()} · Python {platform.python_version()}"},
     }
-    out = ROOT / "docs" / "evaluation_synthetic.json"
+    if detector == "yolox":
+        report["warning"] += (" The synthetic players are drawn shapes; YOLOX is trained on photographs of people and"
+                              " is not expected to find most of them, so this run checks the wiring only.")
+    out = ROOT / "docs" / DETECTOR_OUTPUTS[detector]
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
     shutil.rmtree(work, ignore_errors=True)
@@ -272,4 +289,6 @@ def main() -> dict:
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(description="Evaluate the pipeline on the synthetic clip.")
+    ap.add_argument("--detector", choices=sorted(DETECTOR_OUTPUTS), default="pitch_blob")
+    main(ap.parse_args().detector)

@@ -2,7 +2,11 @@
 
 All detectors here are open source and run on CPU through OpenCV:
 
-* ``PitchBlobDetector`` (default) - classical football-specific detector:
+* ``YoloxDetector`` (default when its weights are installed) - YOLOX-S, a learned
+  person detector (Apache-2.0, trained on COCO), run with OpenCV's DNN module on the
+  part of the frame that holds the pitch. Weights come from OpenCV's model zoo via
+  scripts/fetch_models.py and are never committed (see MODEL_CARD).
+* ``PitchBlobDetector`` (fallback) - classical football-specific detector:
   segment the pitch by colour, then find compact non-grass blobs inside the
   pitch hull with player-like geometry. No model weights; BSD/Apache OpenCV only.
 * ``HogPeopleDetector`` - OpenCV's built-in HOG + linear SVM pedestrian detector
@@ -13,7 +17,9 @@ All detectors here are open source and run on CPU through OpenCV:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 import cv2
@@ -316,7 +322,107 @@ class OnnxDetector:
         return nms(dets, 0.5)
 
 
-def build_detector(kind: str, onnx_model_path: str | None = None) -> Detector:
+YOLOX_STRIDES = (8, 16, 32)
+
+
+def yolox_grids(height: int, width: int) -> tuple[np.ndarray, np.ndarray]:
+    """Cell offsets and strides for every YOLOX output row, for an input of `height` x `width` pixels."""
+    grids, strides = [], []
+    for s in YOLOX_STRIDES:
+        gh, gw = height // s, width // s
+        xv, yv = np.meshgrid(np.arange(gw), np.arange(gh))
+        grids.append(np.stack((xv, yv), 2).reshape(-1, 2))
+        strides.append(np.full((gh * gw, 1), s))
+    return np.concatenate(grids).astype(np.float32), np.concatenate(strides).astype(np.float32)
+
+
+def decode_yolox(raw: np.ndarray, grids: np.ndarray, strides: np.ndarray, class_index: int = 0,
+                 min_score: float = 0.1) -> tuple[np.ndarray, np.ndarray]:
+    """YOLOX head output rows [x, y, log w, log h, objectness, class scores...] (objectness and classes
+    already through a sigmoid in the exported model) -> boxes (x1, y1, x2, y2) in input pixels and
+    scores (objectness x class score), keeping rows scoring at least `min_score`."""
+    score = raw[:, 4] * raw[:, 5 + class_index]
+    keep = score >= min_score
+    rows, g, st = raw[keep], grids[keep], strides[keep]
+    xy = (rows[:, :2] + g) * st
+    wh = np.exp(np.minimum(rows[:, 2:4], 10.0)) * st
+    return np.concatenate([xy - wh / 2, xy + wh / 2], axis=1), score[keep]
+
+
+class YoloxDetector:
+    """YOLOX-S person detector (COCO-trained, Apache-2.0, from OpenCV's model zoo) run with cv2.dnn.
+
+    The visible pitch is found as in PitchBlobDetector. The model runs once on the band of the frame
+    from a little above the pitch down to the bottom, scaled by `scale` (sides rounded up to multiples
+    of 32 and padded with grey), so distant players keep enough pixels; the whole frame squeezed into
+    the model's usual 640 x 640 missed most players in wide shots on the demo clips. People whose feet
+    are off the pitch (crowd, benches) are dropped, and with no pitch in view there are no boxes, as
+    with the blob detector. Input is BGR, 0-255, as the YOLOX 0.1.1 weights expect.
+    """
+
+    name = "opencv-dnn-yolox-s"
+    version = "0.1.0"
+
+    def __init__(self, model_path: str | Path, scale: float = 0.75, min_score: float = 0.1, nms_iou: float = 0.5,
+                 head_room: float = 0.1, feet_margin_px: int = 7, net=None):
+        path = Path(model_path)
+        if net is None:  # tests pass a stand-in network
+            if not path.is_file():
+                raise FileNotFoundError(f"YOLOX weights not found at {path}; run scripts/fetch_models.py")
+            net = cv2.dnn.readNetFromONNX(str(path))
+        self.net = net
+        self.model_file = path.name
+        self.scale = scale
+        self.min_score = min_score
+        self.nms_iou = nms_iou
+        self.head_room = head_room  # rows kept above the pitch's top edge, as a fraction of frame height
+        self._feet_kernel = np.ones((2 * feet_margin_px + 1, 2 * feet_margin_px + 1), np.uint8)
+        self._pitch = PitchBlobDetector()
+        self._grids: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+
+    def predict(self, frame: np.ndarray) -> list[Detection]:
+        h, w = frame.shape[:2]
+        region = self._pitch.pitch_region(playing_surface_mask(frame))
+        if region is None:
+            return []
+        top = max(0, int(np.flatnonzero(region.any(axis=1))[0] - self.head_room * h))
+        boxes, scores = self._infer(frame[top:])
+        feet_ok = cv2.dilate(region, self._feet_kernel)
+        dets: list[Detection] = []
+        for (x1, y1, x2, y2), score in zip(boxes, scores):
+            x1, x2 = max(0.0, float(x1)), min(float(w), float(x2))
+            y1, y2 = max(0.0, float(y1) + top), min(float(h), float(y2) + top)
+            if x2 - x1 < 2 or y2 - y1 < 2:
+                continue
+            if not feet_ok[min(h - 1, int(y2)), min(w - 1, int((x1 + x2) / 2))]:
+                continue
+            dets.append(Detection((x1, y1, x2, y2), round(float(score), 4)))
+        return nms(dets, self.nms_iou)
+
+    def _infer(self, img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        h, w = img.shape[:2]
+        rh, rw = max(1, round(h * self.scale)), max(1, round(w * self.scale))
+        H, W = 32 * math.ceil(rh / 32), 32 * math.ceil(rw / 32)
+        canvas = np.full((H, W, 3), 114, np.uint8)
+        canvas[:rh, :rw] = cv2.resize(img, (rw, rh), interpolation=cv2.INTER_AREA if self.scale < 1 else cv2.INTER_LINEAR)
+        self.net.setInput(canvas.transpose(2, 0, 1)[None].astype(np.float32))
+        raw = self.net.forward()
+        raw = raw.reshape(-1, raw.shape[-1])
+        if (H, W) not in self._grids:
+            self._grids[(H, W)] = yolox_grids(H, W)
+        grids, strides = self._grids[(H, W)]
+        if raw.shape[0] != grids.shape[0]:
+            raise RuntimeError(f"YOLOX output has {raw.shape[0]} rows, expected {grids.shape[0]} for a {W}x{H} input")
+        boxes, scores = decode_yolox(raw, grids, strides, 0, self.min_score)
+        return boxes / np.array([rw / w, rh / h, rw / w, rh / h], dtype=np.float32), scores
+
+
+def build_detector(kind: str, onnx_model_path: str | None = None, yolox_model_path: str | None = None,
+                   yolox_scale: float = 0.75) -> Detector:
+    if kind == "yolox":
+        if not yolox_model_path:
+            raise ValueError("YOLOX detector requires its weights; run scripts/fetch_models.py")
+        return YoloxDetector(yolox_model_path, scale=yolox_scale)
     if kind == "pitch_blob":
         return PitchBlobDetector()
     if kind == "hog":
