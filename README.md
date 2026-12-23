@@ -34,13 +34,15 @@ When kit grouping abstains or groups the wrong people, open "Pick the kits yours
 
 When SportIQ uses a shot that isn't match play, or skips one that is, open "Review and correct shots" under the shot timeline. Watch each shot, see why it was used or skipped, then leave it out, use it, or change its type, and re-run. A shot you leave out adds nothing to the results, and every shot you changed is marked as your decision (spec Amendment 15).
 
+To mark a goal, shot, corner, free kick or other event, pause the player on it and press its button underneath. Markers sit on the shot timeline: click one to jump back to that moment with the tracking drawn. They are your own notes, not detected events. They stay in your browser, survive a re-run of the same video, and export as CSV or JSON (spec Amendment 16).
+
 ### Squad lists (team and player names you supply)
 
 On an analysis page, name the two kit groups and paste each squad ("9 Karim Benzema", one per line), or fill both from a StatsBomb match's lineups. A read shirt number then shows that player's name, but only when the kit groups were resolved and your list has the number, and the name is labelled as coming from your list. SportIQ never guesses names or recognises faces. Squad lists are kept only in your browser.
 
 ### Manual match tagging (YouTube)
 
-`/tag` takes a YouTube link and opens `/tag/<videoId>`: the video plays in YouTube's IFrame Player API (privacy-enhanced host), and keyboard shortcuts tag the current playback time. G goal, S shot, V save, H big chance, C corner, F foul, O offside, Y/R cards, U substitution, M key moment; A/B/N choose the side; digits add a shirt number; Space, ← and → control playback; Ctrl/⌘+Z undoes. Tags can be edited, nudged ±1 s and clicked on a timeline to seek. The page shows a running score and per-side counts and exports CSV or JSON. Tags are saved in the browser's local storage only; the server never receives them. Logic and validation live in `apps/web/lib/tags.ts`.
+`/tag` takes a YouTube link and opens `/tag/<videoId>`: the video plays in YouTube's IFrame Player API (privacy-enhanced host), and keyboard shortcuts tag the current playback time. G goal, S shot, V save, H big chance, C corner, K free kick, F foul, O offside, Y/R cards, U substitution, M key moment; A/B/N choose the side; digits add a shirt number; Space, ← and → control playback; Ctrl/⌘+Z undoes. Tags can be edited, nudged ±1 s and clicked on a timeline to seek. The page shows a running score and per-side counts and exports CSV or JSON. Tags are saved in the browser's local storage only; the server never receives them. Logic and validation live in `apps/web/lib/tags.ts`.
 
 **Deliberately not measured:** possession, passes, distance, speed, player identity, ratings and xG. Highlights cannot support them. See [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) §7.
 

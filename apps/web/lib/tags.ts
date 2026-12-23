@@ -8,6 +8,7 @@ export const EVENTS = [
   { type: "save", key: "v", label: "Save", color: "#a5b4fc" },
   { type: "chance", key: "h", label: "Big chance", color: "#5eead4" },
   { type: "corner", key: "c", label: "Corner", color: "#fcd34d" },
+  { type: "free_kick", key: "k", label: "Free kick", color: "#fda4af" },
   { type: "foul", key: "f", label: "Foul", color: "#fdba74" },
   { type: "offside", key: "o", label: "Offside", color: "#d8b4fe" },
   { type: "yellow", key: "y", label: "Yellow card", color: "#facc15" },
@@ -144,7 +145,7 @@ export function fmtClock(t: number): string {
   return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
 
-function csvCell(v: string | number | null): string {
+export function csvCell(v: string | number | null): string {
   let s = v == null ? "" : String(v);
   if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // stop spreadsheets treating notes as formulas
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

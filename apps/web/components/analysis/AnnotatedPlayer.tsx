@@ -153,7 +153,7 @@ export function AnnotatedPlayer({
             <canvas ref={canvasRef} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" />
           </>
         ) : fallbackSrc ? (
-          <video src={fallbackSrc} controls playsInline className="aspect-video w-full" aria-label="Annotated preview rendered by OpenCV" />
+          <video ref={videoRef} src={fallbackSrc} controls playsInline onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)} className="aspect-video w-full" aria-label="Annotated preview rendered by OpenCV" />
         ) : (
           <p className="p-6 text-sm text-muted">The original video is no longer stored and no annotated preview is available.</p>
         )}

@@ -3,21 +3,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { api } from "@/lib/api";
+import { download } from "@/lib/download";
 import {
   EVENTS, addTag, eventForKey, eventInfo, fmtClock, isVideoId, newSession, parseSession, pushDigit, removeTag,
   storageKey, summarise, toCSV, updateTag, type EventType, type Side, type TagSession,
 } from "@/lib/tags";
 import { loadYouTubeApi, playerErrorMessage, type YTPlayer } from "@/lib/youtubePlayer";
 import { Card, ErrorNote, SectionTitle } from "../ui";
-
-function download(name: string, body: string, type: string) {
-  const url = URL.createObjectURL(new Blob([body], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 function loadSession(videoId: string): TagSession {
   try {
