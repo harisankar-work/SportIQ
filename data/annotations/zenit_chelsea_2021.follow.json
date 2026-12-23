@@ -1,0 +1,326 @@
+{
+ "schema": "sportiq-follow-marks/1",
+ "name": "zenit_chelsea_2021",
+ "clip": "clip.webm",
+ "clip_sha256": "2a7f33c46c5f9f211c33d4ed8b093c9de09e494558196d3775e1e7eb4fa8c58b",
+ "seconds": 5,
+ "pictures_per_second": 5,
+ "left_out": [],
+ "app_cut_finder_disagreed": [
+  "005.png"
+ ],
+ "usable_but_not_needed": [
+  "001.png",
+  "003.png",
+  "005.png",
+  "007.png"
+ ],
+ "pieces": [
+  {
+   "start_frame": "002.png",
+   "t": 7.69,
+   "folder": "follow_002",
+   "width": 1280,
+   "height": 720,
+   "sha256": "aaf7c0e7ad565fb536fe5809dc9852a90b47c46ac83e44234d0632e4a95bbf17",
+   "people": [
+    {
+     "start": [
+      1144.0,
+      268.0
+     ],
+     "status": "skipped",
+     "clicks": []
+    },
+    {
+     "start": [
+      794.7,
+      280.0
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       766.5,
+       275.3
+      ],
+      [
+       110.4,
+       390.0
+      ],
+      [
+       181.2,
+       371.8
+      ],
+      [
+       297.0,
+       272.1
+      ],
+      [
+       391.3,
+       326.8
+      ]
+     ]
+    },
+    {
+     "start": [
+      773.3,
+      190.7
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       796.5,
+       191.7
+      ],
+      [
+       437.4,
+       320.3
+      ],
+      [
+       1020.6,
+       330.0
+      ],
+      [
+       1247.8,
+       234.6
+      ],
+      "hidden"
+     ]
+    },
+    {
+     "start": [
+      578.7,
+      190.7
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       523.1,
+       129.5
+      ],
+      "hidden",
+      "hidden",
+      "hidden",
+      "hidden"
+     ]
+    }
+   ]
+  },
+  {
+   "start_frame": "004.png",
+   "t": 17.94,
+   "folder": "follow_004",
+   "width": 1280,
+   "height": 720,
+   "sha256": "e67ffa0549a93160bd11d3e212535fd0ccdbd8eda9dc9204528d64e1fc5753b9",
+   "people": [
+    {
+     "start": [
+      1061.3,
+      326.7
+     ],
+     "status": "done",
+     "clicks": [
+      "hidden",
+      "hidden",
+      [
+       1242.5,
+       211.0
+      ],
+      [
+       764.4,
+       202.4
+      ],
+      [
+       379.5,
+       125.2
+      ]
+     ]
+    },
+    {
+     "start": [
+      700.0,
+      322.7
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       766.5,
+       319.3
+      ],
+      [
+       724.7,
+       257.1
+      ],
+      [
+       673.2,
+       188.5
+      ],
+      [
+       699.0,
+       199.2
+      ],
+      [
+       823.3,
+       134.9
+      ]
+     ]
+    },
+    {
+     "start": [
+      640.0,
+      348.0
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       800.8,
+       357.9
+      ],
+      [
+       779.4,
+       313.9
+      ],
+      [
+       670.0,
+       247.4
+      ],
+      [
+       472.8,
+       259.2
+      ],
+      [
+       412.7,
+       149.9
+      ]
+     ]
+    },
+    {
+     "start": [
+      924.0,
+      333.3
+     ],
+     "status": "done",
+     "clicks": [
+      "hidden",
+      "hidden",
+      "hidden",
+      [
+       1196.4,
+       286.0
+      ],
+      [
+       976.6,
+       197.1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "start_frame": "006.png",
+   "t": 28.19,
+   "folder": "follow_006",
+   "width": 1280,
+   "height": 720,
+   "sha256": "ff17ef2dc2adecdc9238a36d0c32fc9fda20c9e84b1979e94becaf1c6d22e9b7",
+   "people": [
+    {
+     "start": [
+      1141.3,
+      697.3
+     ],
+     "status": "done",
+     "clicks": [
+      "hidden",
+      [
+       929.4,
+       420.0
+      ],
+      [
+       990.6,
+       406.1
+      ],
+      [
+       1185.7,
+       323.6
+      ],
+      "hidden"
+     ]
+    },
+    {
+     "start": [
+      58.7,
+      636.0
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       1126.7,
+       409.3
+      ],
+      [
+       436.3,
+       435.0
+      ],
+      [
+       673.2,
+       437.2
+      ],
+      [
+       1117.1,
+       322.5
+      ],
+      "hidden"
+     ]
+    },
+    {
+     "start": [
+      81.3,
+      336.0
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       1120.3,
+       154.2
+      ],
+      [
+       745.1,
+       243.1
+      ],
+      "hidden",
+      [
+       952.0,
+       197.1
+      ],
+      "hidden"
+     ]
+    },
+    {
+     "start": [
+      708.0,
+      240.0
+     ],
+     "status": "done",
+     "clicks": [
+      "hidden",
+      [
+       689.3,
+       282.8
+      ],
+      "hidden",
+      [
+       910.2,
+       208.8
+      ],
+      [
+       1251.1,
+       111.3
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

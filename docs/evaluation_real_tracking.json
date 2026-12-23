@@ -1,0 +1,113 @@
+{
+  "what": "How well people drawn by lot stay on one track segment for 5 seconds, on real footage SportIQ was not developed on",
+  "generated_at": "2026-12-23T15:03:51+00:00",
+  "analysis": {
+    "model_name": "opencv-dnn-yolox-s",
+    "model_version": "0.1.0",
+    "detector_confidence": 0.35,
+    "tracker": "sportiq-bytetrack-style 0.3.0 (shot-local, cv2.KalmanFilter + Hungarian, rejoin within shot, split at kit-colour changes)",
+    "analysis_width": 1280,
+    "sample_fps": 5.0
+  },
+  "method": {
+    "check": "one click a second on the person; the track segment whose box holds the click is the one they are on",
+    "identity_recall": "checks on the person's main segment, each segment counted for one person, over all checks",
+    "never_lost": "people on one and the same segment at every check they could be seen",
+    "not_measured": "tracks on nobody, so no HOTA, IDF1 or MOTA; changes between checks; pieces with a camera cut",
+    "range_95": "pieces drawn again at random 2,000 times; pieces of one match are alike, so the real spread is wider"
+  },
+  "clicks_in_several_boxes": 3,
+  "overall": {
+    "pieces": 9,
+    "people": 32,
+    "seen_too_briefly": 2,
+    "checks": 155,
+    "on_a_track": 144,
+    "on_their_main_track": 92,
+    "track_changes": 50,
+    "never_lost_or_changed": 5,
+    "never_on_a_track": 0,
+    "tracks_holding_several_people": 6,
+    "found_share": 0.929,
+    "identity_recall": 0.5935,
+    "never_lost_share": 0.1562,
+    "identity_recall_range_95": [
+      0.4539,
+      0.7388
+    ]
+  },
+  "clips": [
+    {
+      "name": "nzl_can_2018",
+      "clip": "clip.webm",
+      "clip_sha256": "492d13f4290a79d51e9a156c8c788b05ed7f58d8e5efa8d99587aeb6bba3cb33",
+      "marks_sha256": "8bce4af4a3a18ae35984019be02683f434122e3e5faf37dbb6f7ad60be7023e2",
+      "people_skipped": 0,
+      "pieces": 3,
+      "people": 12,
+      "seen_too_briefly": 0,
+      "checks": 52,
+      "on_a_track": 51,
+      "on_their_main_track": 38,
+      "track_changes": 12,
+      "never_lost_or_changed": 2,
+      "never_on_a_track": 0,
+      "tracks_holding_several_people": 0,
+      "found_share": 0.9808,
+      "identity_recall": 0.7308,
+      "never_lost_share": 0.1667,
+      "identity_recall_range_95": [
+        0.5833,
+        0.8261
+      ]
+    },
+    {
+      "name": "futve_2026",
+      "clip": "futve_zulia_portuguesa.webm",
+      "clip_sha256": "3a4598bdbb441c50948a3f0803c4038e714e24addd079945d42d0b2763f29120",
+      "marks_sha256": "2a84f95e1675ab9f30ea704b895c5df04ab9e1c7bb5dbc32e0876e39c45aca6a",
+      "people_skipped": 1,
+      "pieces": 3,
+      "people": 9,
+      "seen_too_briefly": 2,
+      "checks": 54,
+      "on_a_track": 51,
+      "on_their_main_track": 33,
+      "track_changes": 18,
+      "never_lost_or_changed": 2,
+      "never_on_a_track": 0,
+      "tracks_holding_several_people": 4,
+      "found_share": 0.9444,
+      "identity_recall": 0.6111,
+      "never_lost_share": 0.2222,
+      "identity_recall_range_95": [
+        0.375,
+        1.0
+      ]
+    },
+    {
+      "name": "zenit_chelsea_2021",
+      "clip": "clip.webm",
+      "clip_sha256": "2a7f33c46c5f9f211c33d4ed8b093c9de09e494558196d3775e1e7eb4fa8c58b",
+      "marks_sha256": "8d79b07cac05af332821b3d11b3dd6bec5ba85a5bcaeeeb55033718a9e1bbcbb",
+      "people_skipped": 1,
+      "pieces": 3,
+      "people": 11,
+      "seen_too_briefly": 0,
+      "checks": 49,
+      "on_a_track": 42,
+      "on_their_main_track": 21,
+      "track_changes": 20,
+      "never_lost_or_changed": 1,
+      "never_on_a_track": 0,
+      "tracks_holding_several_people": 2,
+      "found_share": 0.8571,
+      "identity_recall": 0.4286,
+      "never_lost_share": 0.0909,
+      "identity_recall_range_95": [
+        0.2353,
+        0.6154
+      ]
+    }
+  ]
+}

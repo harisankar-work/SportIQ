@@ -6,7 +6,8 @@
 |---|---|
 | Synthetic clip (OpenCV-rendered, with ground truth) | ✅ Automated: `scripts/evaluate_synthetic.py` → `docs/evaluation_synthetic.json` |
 | Held-out **real** broadcast footage: detection | ✅ First result, small set: 28 frames from 3 matches, precision 0.879, recall 0.897 (`scripts/accuracy_test.py` → `docs/evaluation_real_detection.json`, below) |
-| Held-out real footage: tracking (HOTA/IDF1/MOTA) | ❌ Not yet: needs tracking ground truth (e.g. SoccerNet-Tracking, subject to its terms) |
+| Held-out real footage: following a person (identity recall) | ⚠️ First result, small set, and weak: 32 people in nine 5-second pieces from 3 matches, identity recall 0.594 (`scripts/tracking_test.py` → `docs/evaluation_real_tracking.json`, below) |
+| Held-out real footage: full tracking metrics (HOTA/IDF1/MOTA) | ❌ Not yet: needs everyone labelled in every frame (e.g. SoccerNet-Tracking, subject to its terms) |
 | Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
 | Real footage: kit grouping with crowds and a third shirt colour (Amendment 12) | ⚠️ Hand check of crop montages on the 3 demo clips (below); no labelled evaluation |
@@ -15,7 +16,7 @@
 | Real footage: shots corrected by the user (Amendment 15) | ⚠️ One before-and-after check on one clip (below); shot typing itself has no labelled evaluation on real footage |
 | Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
-**The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** Detection has a first small held-out result; tracking has none. The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
+**The MVP release gate "detector and tracker evaluation reports are generated on held-out footage"** now has a first small report for each. The gate asks for reports, not for a score: the tracking result is weak, and both sets are too small to stand for football footage in general. The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
 
 ## Held-out detection results (YOLOX-S detector 0.1.0, 23 Dec 2026)
 
@@ -40,6 +41,38 @@ One person marked everyone on the pitch in 30 frames from three matches that wer
 
 This footage must stay held out. A fix for close-ups has to be developed on other clips and only then checked here.
 
+## Held-out tracking results (YOLOX-S 0.1.0, tracker 0.3.0, 23 Dec 2026)
+
+One person followed people drawn by lot through nine 5-second pieces of the same three matches, one click a second. 36 people were drawn. Two were skipped, and two left the picture before the first check and could not be scored.
+
+| Footage | People | Checks | On any segment | On their main segment (identity recall) | Changes of segment | Never lost or changed |
+|---|---|---|---|---|---|---|
+| New Zealand v Canada U-17, 2018 (from the stands) | 12 | 52 | 51 (98%) | 38 (**73%**) | 12 | 2 |
+| Zulia v Portuguesa, 2026 (TV broadcast) | 9 | 54 | 51 (94%) | 33 (**61%**) | 18 | 2 |
+| Zenit v Chelsea, 2021 (from the stands) | 11 | 49 | 42 (86%) | 21 (**43%**) | 20 | 1 |
+| **All** | **32** | **155** | **144 (93%)** | **92 (59%)** | **50** | **5 (16%)** |
+
+95% range for identity recall from redrawing the pieces: 45–74%. Nine pieces from three matches are too few to say how SportIQ does on football footage in general.
+
+**SportIQ usually finds the person but does not keep hold of them.** Only 5 of 32 people kept one segment at every check. Six segments held more than one of the followed people. Treat a track segment as a short stretch of movement that may switch to someone else, and never as one player.
+
+**What the errors were**, looked at after scoring. This explains the score and is not a second score:
+
+- *Fast camera movement goes with most of the changes.* The table takes each second in which a person was on a segment at both ends, and sorts it by the largest sideways shift between two pictures (a rough estimate from the whole picture, 1280 px wide). The tracker predicts where a player will be from their recent movement in the picture. It does not take the camera's movement into account.
+
+| Largest shift between two pictures | Seconds | Segment changed |
+|---|---|---|
+| Under 40 px | 37 | 3 (8%) |
+| 40 px or more | 68 | 42 (62%) |
+
+- *Segments jump to other people.* In 25 of the 50 changes, the old segment carried on without the person.
+- *Camera cuts were not the cause.* SportIQ saw no cut inside any of the nine pieces, which is right.
+- *11 checks on no segment.* Six are in one Zenit v Chelsea piece that starts as a close-up and has very blurred pictures.
+
+**Clicks corrected before scoring.** The marker said the job was hard and that there might be mistakes, so all clicks were checked on the pictures alone, before SportIQ had been run on these pieces. Three people were sent back: one whose last click was on nobody, one where the first click was on a team-mate, and one whose starting dot sat between two players. The marker redid those, and one more by accident. Nothing was changed after scoring. A few clicks on very blurred pictures could not be confirmed.
+
+This footage must stay held out. A tracker fix has to be developed on other clips and only then checked here.
+
 ## How the held-out detection test works
 
 `scripts/accuracy_test.py` measures how well SportIQ finds people in single frames of footage it was not developed on.
@@ -55,6 +88,22 @@ A box is right when a clicked person is inside it, with one box per person and o
 What it does not measure: how tightly boxes fit (so there is no IoU or average precision, and an oversized box can still count as right), tracking, kit groups, shirt numbers, shot types, or the detections the tracker later drops or fills in. The set is small and frames of one clip are alike, so the true uncertainty is wider than the range shown.
 
 A dry run on 8 synthetic frames, marked from the generator's own ground truth and scored with the blob detector, gave 117 of 120 people found and no wrong boxes. Two boxes held more than one person: the blob detector merges players who overlap. That checks the tool, not SportIQ.
+
+## How the held-out tracking test works
+
+`scripts/tracking_test.py` measures how well SportIQ keeps hold of the same person through a shot, on the same three matches.
+
+1. `prepare` takes 5-second pieces that start at frames already marked for the detection test: three per match, evenly spread over the usable frames. Four of the people marked there are drawn by lot, so nobody is chosen for being easy or hard to follow. Frames with fewer than four people, and pieces with a camera cut, are left out.
+2. `mark` opens a local page that plays one second at a time. A person clicks the same player after each second, or says they can't be seen. The page never shows SportIQ's boxes or tracks.
+3. `score` runs the app's whole analysis, with its default options, on the same pictures at the app's 5 pictures a second. It gives no numbers until everyone is followed or skipped. It writes `docs/evaluation_real_tracking.json`.
+
+At each check, the person is on the track segment whose box holds the click. The main number is **identity recall**: each person gets one main segment and each segment one person, and it is the share of checks spent on that main segment. The report also gives how often someone was on any segment, changes of segment, how many people were never lost or changed, and segments that held several followed people.
+
+**Camera cuts are declared by eye** (`--cuts`), from the pictures alone. The first version used the app's own cut finder, and a look at every candidate showed it was wrong three times in 25: it missed the cuts after Zulia v Portuguesa frames 2 and 12, and took a fast camera swing after Zenit v Chelsea frame 5 for a cut. Choosing pieces with it would have hidden SportIQ's own mistakes. No clicks had been made and no tracks looked at by then.
+
+What it does not measure: tracks on nobody or on people who weren't drawn (so it is not HOTA, IDF1 or MOTA), changes that happen and undo themselves between two checks, and longer shots. Each piece is analysed alone, so kit grouping has less to go on than in a full clip. The start point is the click from the detection test, and a few of those lie just beside the player.
+
+A dry run on the synthetic clip, with the generator's own ground truth as the clicks and the blob detector, gave an identity recall of 0.983 (236 of 240 checks, 40 people, 4 changes). The full synthetic evaluation gives an IDF1 of 0.969 for the same tracker. That checks the tool, not SportIQ.
 
 ## Synthetic clip results (pipeline 0.1.0, blob detector 0.4.0, tracker 0.3.0, number reader 0.2.0, 23 Dec 2026)
 
