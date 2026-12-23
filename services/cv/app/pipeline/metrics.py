@@ -32,7 +32,8 @@ class ShotSummary:
 def coverage(shots: list[ShotSummary], clip_duration: float, min_stable_tracks: int = 2) -> dict:
     analysed = sum(s.duration for s in shots)
     usable = sum(s.duration for s in shots if s.quality == "good" and s.stable_tracks >= min_stable_tracks)
-    wide = sum(s.duration for s in shots if s.shot_type == "wide")
+    # A wide shot is only unusable when the user left it out (Amendment 15).
+    wide = sum(s.duration for s in shots if s.shot_type == "wide" and s.quality != "unusable")
     ratio = (usable / clip_duration) if clip_duration > 0 else None
     return {
         "analysed_seconds": round(min(analysed, clip_duration), 2),

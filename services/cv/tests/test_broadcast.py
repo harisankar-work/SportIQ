@@ -93,6 +93,22 @@ def test_camera_view_polygon_matches_demo_geometry():
     assert 10 < near[:, 0].min() < 25 and 80 < near[:, 0].max() < 95  # near edge is narrower (perspective)
 
 
+def test_a_skipped_shot_says_who_left_it_out(monkeypatch):
+    """A shot the user left out (Amendment 15) is not described as a close-up, which SportIQ would have decided."""
+    drawn = []
+    monkeypatch.setattr(BC.cv2, "putText", lambda img, text, *a, **k: drawn.append(text))
+    shot = {"shot_id": "shot_001", "start_seconds": 0.0, "end_seconds": 5.0, "shot_type": "wide", "quality": "unusable"}
+
+    def message(correction):
+        drawn.clear()
+        r = BC.BroadcastRenderer({"tracks": [], "shots": [{**shot, "user_correction": correction}]}, {}, (1280, 720), (1280, 720), {})
+        r._hud(np.zeros((720, 1280, 3), np.uint8), r.state(1.0))
+        return [t for t in drawn if t.startswith("No player overlay")]
+
+    assert message({"shot_type": None, "use": False}) == ["No player overlay: shot left out by the user"]
+    assert message(None) == ["No player overlay: close-up or replay"]
+
+
 def test_timeline_interpolates_and_respects_gaps():
     row = {"track_id": "shot_001_track_01", "shot_id": "shot_001", "stable": True, "team_cluster": "team_a",
            "jersey_number": {"status": "read", "value": 9},

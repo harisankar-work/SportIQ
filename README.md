@@ -32,6 +32,8 @@ The browser fetches the data from StatsBomb's GitHub each time; SportIQ never st
 
 When kit grouping abstains or groups the wrong people, open "Pick the kits yourself" on the analysis page. The original upload pauses on an analysed frame with the track-segment boxes drawn on top: click two or three players of each kit, ideally from different shots, and re-run. The new analysis measures their shirt colours from the video and puts each track segment in the kit it is clearly closest to; anyone else stays unresolved. Only the frame time, the box and the kit are sent, never names or track IDs (spec Amendment 14).
 
+When SportIQ uses a shot that isn't match play, or skips one that is, open "Review and correct shots" under the shot timeline. Watch each shot, see why it was used or skipped, then leave it out, use it, or change its type, and re-run. A shot you leave out adds nothing to the results, and every shot you changed is marked as your decision (spec Amendment 15).
+
 ### Squad lists (team and player names you supply)
 
 On an analysis page, name the two kit groups and paste each squad ("9 Karim Benzema", one per line), or fill both from a StatsBomb match's lineups. A read shirt number then shows that player's name, but only when the kit groups were resolved and your list has the number, and the name is labelled as coming from your list. SportIQ never guesses names or recognises faces. Squad lists are kept only in your browser.

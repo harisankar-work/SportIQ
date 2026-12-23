@@ -74,6 +74,13 @@ class Shot:
         return float(np.mean(self.green_ratios)) if self.green_ratios else 0.0
 
 
+def quality_for(shot_type: str, flags: list[str]) -> str:
+    """How a shot of this type is used: good, limited, or unusable (left out)."""
+    if shot_type == "close_up_or_non_pitch":
+        return "unusable"
+    return "good" if shot_type == "wide" and "short_shot" not in flags else "limited"
+
+
 class ShotSegmenter:
     """Feed sampled frames in order; returns True from ``update`` when a new shot starts."""
 
@@ -135,10 +142,4 @@ class ShotSegmenter:
             flags.append("short_shot")
         if shot.duration < 2.5 and shot.cut_score is not None:
             flags.append("possible_replay_or_graphic")
-        if shot_type == "wide" and "short_shot" not in flags:
-            quality = "good"
-        elif shot_type == "close_up_or_non_pitch":
-            quality = "unusable"
-        else:
-            quality = "limited"
-        return shot_type, quality, flags
+        return shot_type, quality_for(shot_type, flags), flags

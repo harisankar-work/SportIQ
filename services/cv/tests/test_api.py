@@ -3,6 +3,8 @@
 import urllib.request
 from dataclasses import replace
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -283,3 +285,80 @@ def test_list_analyses_newest_first_with_paging(client, short_clip):
         assert client.get(f"/api/v1/analyses?{bad}").status_code == 400
     client.delete(f"/api/v1/videos/{vid}")
     assert client.get("/api/v1/analyses").json() == {"analyses": [], "total": 0, "limit": 20, "offset": 0}
+
+
+@pytest.fixture
+def three_shot_clip(short_clip, tmp_path):
+    """Two stretches of the synthetic wide shot with a grey, non-pitch shot between them."""
+    frames = []
+    cap = cv2.VideoCapture(str(short_clip))
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        frames.append(frame)
+    cap.release()
+    grey = np.full_like(frames[0], 120)
+    path = tmp_path / "three_shots.webm"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"VP80"), 25, (1280, 720))
+    for frame in [*frames[:60], *[grey] * 50, *frames[75:135]]:
+        out.write(frame)
+    out.release()
+    return path
+
+
+def test_shot_corrections_change_what_is_analysed(client, three_shot_clip):
+    """Amendment 15: a shot the user leaves out contributes nothing, and their decisions are marked as theirs."""
+    vid = upload(client, three_shot_clip).json()["video_id"]
+    base = {"sample_fps": 5, "enable_broadcast_render": False, "enable_jersey_numbers": False}
+
+    def run(config):
+        a = client.post("/api/v1/analyses", json={"video_id": vid, "config": config}).json()["analysis_id"]
+        assert process_one(client.repo, client.app.state.settings)
+        return client.get(f"/api/v1/analyses/{a}/results").json()
+
+    auto = run(base)
+    first, grey, last = auto["shots"]
+    assert [s["shot_type"] for s in auto["shots"]] == ["wide", "close_up_or_non_pitch", "wide"]
+    assert all(s["user_correction"] is None for s in auto["shots"])
+    assert first["stable_tracks"] > 0 and last["stable_tracks"] > 0
+    assert not any("user corrected" in lim for lim in auto["limitations"])
+
+    def span(s):
+        return {"start_seconds": s["start_seconds"], "end_seconds": s["end_seconds"]}
+
+    res = run({**base, "shot_corrections": [
+        {**span(first), "use": False},
+        {**span(grey), "shot_type": "medium_or_unknown"},
+        {**span(last), "shot_type": "wide"},  # what SportIQ decided anyway: not a correction
+        {"start_seconds": 900, "end_seconds": 910, "use": False},  # no such shot
+    ]})
+    a, b, c = res["shots"]
+    assert a["quality"] == "unusable" and a["user_correction"] == {"shot_type": None, "use": False}
+    assert a["automatic"] == {"shot_type": "wide", "quality": "good"}
+    assert b["quality"] == "limited" and b["user_correction"] == {"shot_type": "medium_or_unknown", "use": None}
+    assert b["automatic"] == {"shot_type": "close_up_or_non_pitch", "quality": "unusable"}
+    assert c["quality"] == "good" and c["user_correction"] is None
+    # Nothing of the left-out shot remains; the other wide shot is analysed exactly as before.
+    assert a["stable_tracks"] == 0 and not any(t["shot_id"] == a["shot_id"] for t in res["tracks"])
+    kept = [t["track_id"] for t in auto["tracks"] if t["shot_id"] == last["shot_id"]]
+    assert [t["track_id"] for t in res["tracks"] if t["shot_id"] == c["shot_id"]] == kept
+    assert res["metrics"]["peak_visible_tracks"]["shot_id"] == c["shot_id"]
+    assert res["coverage"]["wide_shot_seconds"] == pytest.approx(c["duration_seconds"], abs=0.02)
+    given = res["analysis"]["shot_corrections"]
+    assert given["given"] == 4 and given["corrected_shots"] == [a["shot_id"], b["shot_id"]]
+    assert [u["start_seconds"] for u in given["not_matched"]] == [900]
+    assert any("user corrected 2 shot(s)" in lim and "left out" in lim for lim in res["limitations"])
+    assert any("matched no shot" in lim for lim in res["limitations"])
+
+
+def test_shot_corrections_are_validated(client, short_clip):
+    vid = upload(client, short_clip).json()["video_id"]
+    good = {"start_seconds": 0, "end_seconds": 6, "use": False}
+    for bad in ({**good, "end_seconds": 0}, {**good, "start_seconds": 7}, {**good, "shot_type": "aerial"},
+                {"start_seconds": 0, "end_seconds": 6}, {**good, "start_seconds": -1}):
+        r = client.post("/api/v1/analyses", json={"video_id": vid, "config": {"shot_corrections": [bad]}})
+        assert r.status_code == 422, bad
+    too_many = client.post("/api/v1/analyses", json={"video_id": vid, "config": {"shot_corrections": [good] * 501}})
+    assert too_many.status_code == 422
+    assert client.post("/api/v1/analyses", json={"video_id": vid, "config": {"shot_corrections": [good]}}).status_code == 201

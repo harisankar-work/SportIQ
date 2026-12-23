@@ -101,7 +101,7 @@ Do NOT attempt in the first release:
 
 - User-assisted team-colour selection (done: Amendment 14, picking the kits by hand).
 - Manual pitch-corner calibration for selected wide shots.
-- Shot-by-shot review and correction.
+- Shot-by-shot review and correction (done: Amendment 15; moving, splitting or joining cuts is not included).
 - Timeline event markers (shot, goal, corner, free kick) only where a validated detector exists; otherwise user-labelled/manual markers.
 - CSV export of per-track observations and aggregate metrics.
 - PDF report export.
@@ -1321,3 +1321,16 @@ Automatic kit grouping abstains on clips where the kits are hard to separate, an
 - **When it still abstains.** If either kit has no measured pick, or the two picked colours are closer than the 18 that automatic grouping requires between kits, kit grouping is `unresolved` with a reason that says so. The crowd rule (Amendment 12) still sets aside a shot where one picked kit has more than 11 people on screen for at least 1 second. Per-shot grouping and the third colour are not used: the picks already say which two colours are the kits. Splitting tracks at a kit change (Amendment 10) uses the picked colours.
 - **What it does not do.** Picks set colours, not people: within a run a pick only finds the shot-local segment under its box, to measure its shirt; it is never linked to a name, a person or a later run. Officials or staff dressed close to a picked kit still join it, as with automatic grouping. A player picked in the wrong kit pulls that kit's colour towards the other one. A segment that swaps from one person to another partway can also give a wrong colour. Two or three picks per kit, from different moments or shots, make the median robust, and the picker says so when a kit has only one.
 - **Results.** `team_activity.method` is `user_kits`. `team_activity.user_kits` gives, for each kit, how many players were picked and how many were measured, or is `null` when no picks were given. The reason and a limitation say that the kit groups came from players picked by the user.
+
+## Amendment 15 (23 Dec 2026): reviewing and correcting shots
+
+SportIQ types a shot only by the share of grass-coloured pixels: 40% or more is a wide view, 15% to 40% medium, less is a close-up or non-pitch view, which is skipped. That can be wrong in both directions. On the Real Madrid–Juventus demo clip the pre-match ceremony counts as a good wide shot. Release 1.1 lists shot-by-shot review and correction. This is it.
+
+- **The flow.** "Review and correct shots" under the shot timeline opens the original upload one shot at a time, with SportIQ's decision and the grass share behind it. For each shot the user can choose "Use it" or "Leave it out", and change its type. Choosing a type also sets use to what that type normally gets. "Go back to SportIQ's decision" undoes a change. "Re-run analysis with these shots" starts a new analysis of the same upload with the previous settings, picked kits and calibrations included. At least one shot must be kept. The analysis being reviewed does not change.
+- **What is sent.** `config.shot_corrections` is a list (at most 500) of `{start_seconds, end_seconds, shot_type?, use?}`, only for shots that differ from SportIQ's decision. The server matches each to the detected shot whose time span overlaps it most, with an intersection over union of at least 0.5. Shot IDs are not used, because they are only numbered within a run. A correction that matches no shot is not applied, and the results say so.
+- **What a correction does.**
+  - *Type:* the shot follows the same rules as a shot SportIQ gave that type, including which shots can be calibrated and what counts as coverage. A shot shorter than 1.5 seconds stays limited whatever its type.
+  - *Leave it out:* the shot becomes `unusable`, and nothing in it reaches the results: no track segments, kit grouping, shirt numbers, heatmaps, peak count or wide-shot seconds. A kit pick (Amendment 14) made in that shot still sets the kit colour, because the user chose that player.
+  - *Use it anyway:* a shot whose type is normally skipped is used with quality `limited`. It never counts as usable-footage coverage.
+- **What still applies.** The crowd rule (Amendment 12) still sets aside a used shot where one kit group has more than 11 people on screen. Cuts are unchanged: this does not move, split or join shots. The downloadable annotated preview is drawn before shots are judged, so it still shows boxes in every shot.
+- **Results.** Every shot keeps SportIQ's decision in `automatic` (`shot_type`, `quality`). `user_correction` is `null`, or what the user changed (`shot_type`, `use`). `analysis.shot_corrections` lists the corrected shots and any that matched nothing. A limitation names each corrected shot, the timeline marks it "Changed by you", and the broadcast view says when a shot was left out by the user. A person's decision is never shown as an automatic one, and corrected shots are not evidence that shot typing is accurate.

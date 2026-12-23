@@ -25,7 +25,7 @@ const STATUS_LABEL: Record<string, string> = {
  */
 export function PitchCalibrator({ results, open, onClose }: { results: Results; open: boolean; onClose: () => void }) {
   const router = useRouter();
-  const eligible = useMemo(() => results.shots.filter((s) => s.shot_type === "wide" && s.duration_seconds >= 1), [results.shots]);
+  const eligible = useMemo(() => results.shots.filter((s) => s.shot_type === "wide" && s.quality !== "unusable" && s.duration_seconds >= 1), [results.shots]);
   const [shotId, setShotId] = useState<string | null>(eligible[0]?.shot_id ?? null);
   const [points, setPoints] = useState<MarkedPoint[]>([]);
   const [active, setActive] = useState<string>(LANDMARKS[0].key);
