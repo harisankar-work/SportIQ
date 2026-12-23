@@ -1367,3 +1367,12 @@ The first held-out tracking test showed that most track changes came with fast c
 - **When the camera can't be measured** (heavy blur, a big jump), that picture is tracked as before.
 - **Unchanged.** Tracks still end at every camera cut, IDs are shot-local, and no appearance model or identity is used. The tracker version is 0.4.0.
 - **Evidence.** Designed on the demo clips, then scored once on the held-out clips. See `docs/EVALUATION.md`.
+
+## Amendment 19 (23 Dec 2026): changes from the release check
+
+The Phase 6 release check is reported in `docs/RELEASE_REPORT.md`. It changed this behaviour:
+
+- **Small videos.** A video under 720 lines gets a warning after upload and a limitation in the results: players in wide views are then often too small to find. It can still be analysed.
+- **Progress.** With the broadcast view on, the analysis fills the first half of the progress bar and writing the video the rest, counted in frames written.
+- **Permission.** The confirmation is asked again for every file. An uploaded clip that was never analysed is deleted when another file replaces it.
+- **Crowd rule message.** When every usable shot is set aside as crowded (Amendment 12), the reason says so and suggests picking the kits. The rule itself is unchanged.

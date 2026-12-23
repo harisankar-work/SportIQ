@@ -4,9 +4,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { DemoButton } from "@/components/DemoButton";
 import { Card, ErrorNote, Spinner } from "@/components/ui";
-import { api, fmtSeconds, uploadVideo, type VideoOut } from "@/lib/api";
+import { api, errorText, fmtSeconds, uploadVideo, type VideoOut } from "@/lib/api";
 
 const MAX_MB = 500;
+const LOW_RESOLUTION_LINES = 720; // same limit as the results' warning (services/cv/app/pipeline/runner.py)
 const ACCEPT = ["video/mp4", "video/quicktime", "video/webm"];
 
 export default function AnalysePage() {
@@ -27,15 +28,19 @@ export default function AnalysePage() {
 
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
 
+  const uploading = progress !== null && !video;
+
   function choose(f: File | undefined) {
+    if (!f || uploading || starting) return; // the settings below must always belong to the file shown
     setError(null);
-    setVideo(null);
-    setProgress(null);
-    if (!f) return;
     const okType = ACCEPT.includes(f.type) || /\.(mp4|mov|webm)$/i.test(f.name);
     if (!okType) return setError("Unsupported file type. Choose an MP4, MOV or WebM video.");
     if (f.size > MAX_MB * 1024 * 1024) return setError(`That file is ${(f.size / 1e6).toFixed(0)} MB. The limit is ${MAX_MB} MB.`);
     if (f.size === 0) return setError("That file is empty.");
+    if (video) api.deleteVideo(video.video_id).catch(() => undefined); // replaced before it was analysed
+    setVideo(null);
+    setProgress(null);
+    setRights(false); // permission is confirmed for one file at a time
     setFile(f);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(URL.createObjectURL(f));
@@ -65,14 +70,20 @@ export default function AnalysePage() {
       });
       router.push(`/analysis/${a.analysis_id}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not start the analysis.");
+      setError(errorText(e, "Could not start the analysis."));
       setStarting(false);
     }
   }
 
   async function discard() {
-    if (video) await api.deleteVideo(video.video_id).catch(() => undefined);
+    setError(null);
+    try {
+      if (video) await api.deleteVideo(video.video_id);
+    } catch (e) {
+      return setError(`The upload was not deleted. ${errorText(e, "")}`);
+    }
     setVideo(null);
+    setRights(false);
     setFile(null);
     setProgress(null);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -101,10 +112,13 @@ export default function AnalysePage() {
         >
           <p className="text-sm">{file ? <span className="font-medium">{file.name}</span> : "Drag and drop a video here"}</p>
           <p className="text-xs text-muted">{file ? `${(file.size / 1e6).toFixed(1)} MB` : "or"}</p>
-          <button type="button" onClick={() => inputRef.current?.click()} className="rounded-lg border border-line bg-panel-2 px-4 py-2 text-sm hover:border-lime">
+          <button type="button" onClick={() => inputRef.current?.click()} disabled={uploading || starting} className="rounded-lg border border-line bg-panel-2 px-4 py-2 text-sm hover:border-lime disabled:opacity-50">
             {file ? "Choose a different file" : "Choose a file"}
           </button>
-          <input ref={inputRef} type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" className="sr-only" aria-label="Video file" onChange={(e) => choose(e.target.files?.[0])} />
+          <input ref={inputRef} type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" className="sr-only" aria-label="Video file" disabled={uploading || starting} onChange={(e) => {
+            choose(e.target.files?.[0]);
+            e.target.value = ""; // so picking the same file again still counts as a change
+          }} />
         </div>
 
         {previewUrl && (
@@ -148,6 +162,11 @@ export default function AnalysePage() {
               </div>
             ))}
           </dl>
+          {Math.min(video.metadata.width, video.metadata.height) < LOW_RESOLUTION_LINES && (
+            <p className="mt-3 rounded-lg border border-limited/40 bg-limited/10 px-3 py-2 text-sm">
+              This video is small. Below {LOW_RESOLUTION_LINES} lines, players in wide views are often too small to find, so many or all of them can be missing. Use a larger copy if you have one.
+            </p>
+          )}
           <fieldset className="mt-5 grid gap-4 sm:grid-cols-2">
             <legend className="sr-only">Analysis settings</legend>
             <label className="text-sm">
@@ -180,7 +199,7 @@ export default function AnalysePage() {
             <button type="button" onClick={start} disabled={starting} className="inline-flex items-center gap-2 rounded-xl bg-lime px-5 py-2.5 text-sm font-semibold text-ink hover:bg-lime-dim disabled:opacity-50">
               {starting && <Spinner />} Start analysis
             </button>
-            <button type="button" onClick={discard} className="rounded-xl border border-line px-4 py-2.5 text-sm text-muted hover:text-text">
+            <button type="button" onClick={discard} disabled={starting} className="rounded-xl border border-line px-4 py-2.5 text-sm text-muted hover:text-text disabled:opacity-50">
               Delete upload
             </button>
           </div>

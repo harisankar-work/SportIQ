@@ -623,8 +623,12 @@ def render_broadcast(
     source_fps: float,
     is_demo: bool = False,
     check_cancel=None,
+    on_progress=None,
 ) -> dict:
-    """Render broadcast.webm (+ tactical_snapshot.png when a shot is calibrated)."""
+    """Render broadcast.webm (+ tactical_snapshot.png when a shot is calibrated).
+
+    on_progress(seconds) is told how far into the clip rendering has got.
+    """
     palette = team_palette(team_colours)
     out_w = min(1280, source_size[0])
     out_h = int(round(source_size[1] * out_w / source_size[0])) // 2 * 2
@@ -636,7 +640,7 @@ def render_broadcast(
     stable = sum(1 for r in results["tracks"] if r.get("stable"))
     stats = [
         f"{len(results['shots'])} camera shots detected",
-        f"{stable} players tracked (shot by shot)",
+        f"{stable} track segments (one player can have several)",
         f"{len(jm.get('groups') or [])} shirt numbers read (multi-frame agreement)" if jm else "Shirt numbers: not read",
         "Pitch view: calibrated" + (" (demo geometry)" if is_demo else "") if renderer.calibrated_any else "Pitch view: not calibrated",
     ]
@@ -644,7 +648,7 @@ def render_broadcast(
     footnote = ("Synthetic, rights-cleared demo clip. " if is_demo else "") + "SportIQ OpenCV estimates; not official match data."
     result: dict = {}
     try:
-        _render_loop(renderer, writer, source, out_dir, fps, (out_w, out_h), source_fps, snap_t, stats, subtitle, footnote, check_cancel, result)
+        _render_loop(renderer, writer, source, out_dir, fps, (out_w, out_h), source_fps, snap_t, stats, subtitle, footnote, check_cancel, on_progress, result)
     finally:
         writer.close()
     snap, frames = result.get("snap"), result.get("frames", 0)
@@ -660,13 +664,15 @@ def render_broadcast(
     }
 
 
-def _render_loop(renderer, writer, source, out_dir, fps, out_size, source_fps, snap_t, stats, subtitle, footnote, check_cancel, result):
+def _render_loop(renderer, writer, source, out_dir, fps, out_size, source_fps, snap_t, stats, subtitle, footnote, check_cancel, on_progress, result):
     out_w, out_h = out_size
     snap = None
     frames = 0
     for f in sample_frames(source, fps, out_w, source_fps):
         if check_cancel and f.index % 30 == 0:
             check_cancel()
+        if on_progress and f.index % 15 == 0:
+            on_progress(f.timestamp_seconds)
         img = f.image
         if img.shape[1] != out_w or img.shape[0] != out_h:
             img = cv2.resize(img, (out_w, out_h), interpolation=cv2.INTER_AREA)

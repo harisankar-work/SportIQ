@@ -124,13 +124,13 @@ function Scoreboard({ match, names, pens, keys }: { match: Match; names: Record<
       <p className="text-center text-xs uppercase tracking-[0.2em] text-muted">
         {match.competition.competition_name} {match.season.season_name}{match.competition_stage?.name ? ` · ${match.competition_stage.name}` : ""} · {match.match_date}{match.stadium?.name ? ` · ${match.stadium.name}` : ""}
       </p>
-      <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-4">
-        <h1 className="flex items-center justify-end gap-2 text-right text-xl font-bold sm:text-3xl"><span className="truncate">{names.home}</span><Swatch side="home" /></h1>
+      <div className="mt-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4">
+        <h1 className="flex flex-col-reverse items-end justify-end gap-1 text-right text-sm font-bold sm:flex-row sm:items-center sm:gap-2 sm:text-3xl"><span className="max-w-full break-words">{names.home}</span><Swatch side="home" /></h1>
         <div className="text-center">
-          <p className="tabular font-mono text-4xl font-bold sm:text-5xl">{match.home_score}<span className="text-muted">–</span>{match.away_score}</p>
-          {pens && <p className="text-sm text-muted">{pens.home}–{pens.away} on penalties</p>}
+          <p className="tabular whitespace-nowrap font-mono text-3xl font-bold sm:text-5xl">{match.home_score}<span className="text-muted">–</span>{match.away_score}</p>
+          {pens && <p className="mx-auto max-w-20 text-xs text-muted sm:max-w-none sm:text-sm">{pens.home}–{pens.away} on penalties</p>}
         </div>
-        <h1 className="flex items-center gap-2 text-xl font-bold sm:text-3xl"><Swatch side="away" /><span className="truncate">{names.away}</span></h1>
+        <h1 className="flex flex-col items-start gap-1 text-sm font-bold sm:flex-row sm:items-center sm:gap-2 sm:text-3xl"><Swatch side="away" /><span className="max-w-full break-words">{names.away}</span></h1>
       </div>
       <div className="mt-4 grid grid-cols-2 gap-6 text-sm">
         {(["home", "away"] as const).map((side) => (
@@ -192,7 +192,7 @@ function Highlights({ matchId, names }: { matchId: number; names: Record<Side, s
             <a href={search} target="_blank" rel="noreferrer" className="text-lime underline">Find highlights on YouTube ↗</a>
           </p>
           <div className="flex gap-2">
-            <input value={input} onChange={(e) => setInput(e.target.value)} type="url" placeholder="https://youtu.be/…" aria-label="YouTube highlights link" className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-sm" />
+            <input value={input} onChange={(e) => setInput(e.target.value)} type="url" placeholder="https://youtu.be/…" aria-label="YouTube highlights link" className="w-full min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-sm" />
             <button className="rounded-lg bg-lime px-4 py-2 text-sm font-medium text-ink hover:bg-lime-dim">Show</button>
           </div>
           {err && <ErrorNote>{err}</ErrorNote>}

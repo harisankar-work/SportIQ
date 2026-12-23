@@ -94,6 +94,8 @@ def test_full_analysis_flow_and_delete(client, short_clip):
     assert res["metrics"]["possession_percentage"]["value"] is None
     assert res["metrics"]["top_speed_kmh"]["value"] is None
     assert any("shot-local" in lim or "local to camera shots" in lim for lim in res["limitations"])
+    small = min(res["source"]["width"], res["source"]["height"]) < 720
+    assert any("too small to find" in lim for lim in res["limitations"]) == small
     # Wide shot only: players are far too small for shirt numbers, so nothing may be guessed.
     jn = res["metrics"]["jersey_numbers"]
     assert jn["value"] is None and jn["status"] == "too_small"
@@ -192,6 +194,19 @@ def test_cancel_queued_and_retry(client, short_clip):
     retry = client.post(f"/api/v1/analyses/{a['analysis_id']}/retry")
     assert retry.status_code == 201
     assert client.get(f"/api/v1/analyses/{retry.json()['analysis_id']}").json()["status"] == "queued"
+
+
+def test_progress_moves_forward_through_rendering(client, short_clip, monkeypatch):
+    v = upload(client, short_clip).json()
+    client.post("/api/v1/analyses", json={"video_id": v["video_id"]})
+    seen = []
+    real = client.repo.update_progress
+    monkeypatch.setattr(client.repo, "update_progress", lambda aid, stage, msg, pct=None: (seen.append((stage, pct)), real(aid, stage, msg, pct)))
+    process_one(client.repo, client.app.state.settings)
+    pcts = [p for _, p in seen]
+    assert pcts == sorted(pcts) and pcts[-1] < 100
+    rendering = [p for stage, p in seen if stage == "rendering"]
+    assert len(rendering) >= 4 and rendering[-1] > 80
 
 
 def test_cancel_during_processing_stops_safely(client, short_clip, monkeypatch):

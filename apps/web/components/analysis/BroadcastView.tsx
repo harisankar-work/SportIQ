@@ -69,6 +69,7 @@ export function BroadcastView({ results, onCalibrate }: { results: Results; onCa
           controls
           playsInline
           preload="auto"
+          aria-label="Broadcast view video"
           className="aspect-video w-full rounded-lg border border-line bg-black"
         />
       ) : (

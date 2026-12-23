@@ -285,6 +285,7 @@ Amendment 12, with YOLOX-S, on the three demo clips (overlay video off). **This 
 - **Real Madrid–Juventus.** Both crowded shots are set aside (71 segments: the ceremony and the grey jackets), and the 24 officials and staff segments stay unresolved. Real players in the right group stay about the same (44 against about 45), and clearly wrong segments fall from about 66 to 7. All grouped segments are in the match shot now. The stewards' yellow vests and the staff's white jackets are too close to the kits for colour to tell apart. This pass counted swaps and shared boxes a little more strictly than the earlier one, so 19 against about 16 is not a real difference.
 - **NK Nafta and World Cup:** identical groups (no crowded shot, and the two kits separate without the fallback). The World Cup referee and assistant referee in black are still in the maroon group (3 segments).
 - **Synthetic clip:** unchanged (no shot has more than 11 of one kit on screen, and the two kits separate).
+- **Later finding, tracker 0.4.0 (release check).** The World Cup clip no longer gets automatic kit groups. More people keep a steady track, so the maroon group, which also holds the two officials in black and the goalkeeper in light blue, reaches 12 to 13 on screen in 11 sampled frames, and the crowd rule sets aside the clip's only shot. This is a false alarm of the rule. The limit was not changed to suit this clip; picking the kits by hand works. See [RELEASE_REPORT.md](RELEASE_REPORT.md).
 
 ## Kit grouping: per-shot pairs need most of the footage (23 Dec 2026)
 

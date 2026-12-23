@@ -492,6 +492,10 @@ def test_crowded_shot_is_set_aside_and_the_kits_are_grouped_again():
     # Without a crowd nothing is set aside.
     plain = _group_kits(tracks[:16], feats, {"play": "good"}, sample_fps=5.0)
     assert plain.crowded_shots == {} and plain.status == "resolved"
+    # When the crowded shot is all there is, the reason names the crowd and not the shirt colours.
+    crowd = tracks[16:] + [SimpleNamespace(track_id=t.track_id, shot_id="ceremony", observations=t.observations) for t in tracks[8:16]]
+    alone = _group_kits(crowd, feats, {"ceremony": "good"}, sample_fps=5.0)
+    assert alone.crowded_shots and alone.status == "insufficient_data" and "more people on screen at once" in alone.reason
 
 
 def _kits_with_officials():
