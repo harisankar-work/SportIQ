@@ -669,6 +669,41 @@ def test_per_shot_grouping_abstains_when_no_shot_separates():
     assert r.status == "unresolved" and all(a == "unresolved" for a, _ in r.assignments.values())
 
 
+def test_per_shot_pair_needs_most_of_the_footage_to_agree():
+    # Real-footage case (Real Madrid-Juventus replays): a sideline shot of staff in white and a few dark coats
+    # separates on its own, while the long match shot does not. Nothing else confirms that pair, so it never
+    # becomes the teams' kits.
+    rng = np.random.default_rng(16)
+    bench = {**_shot_feats("b_white", WHITE_KIT, 7, rng), **_shot_feats("b_coat", BLACK_COAT, 3, rng)}
+    play = {**_shot_feats("p_a", (100, 130, 130), 10, rng, 6), **_shot_feats("p_b", (104, 132, 128), 10, rng, 6)}
+    r = cluster_teams_by_shot({"shot_bench": bench, "shot_play": play})
+    assert r.status == "unresolved" and r.method == "per_shot"
+    assert all(a == "unresolved" for a, _ in r.assignments.values())
+    assert r.shots["shot_bench"]["status"] == "unconfirmed" and r.shots["shot_play"]["status"] == "unresolved"
+    assert "hold only 33%" in r.reason
+    # Time on screen counts, not segments: a match shot of fewer but longer segments still outweighs the bench.
+    short_play = {k: v for k, v in play.items() if k.split("_")[-1] in {"0", "1", "2", "3"}}
+    shots = {"shot_bench": bench, "shot_play": short_play}
+    assert cluster_teams_by_shot(shots).status == "resolved"  # 10 of 18 segments
+    presence = {**{t: 1.0 for t in bench}, **{t: 5.0 for t in short_play}}
+    r = cluster_teams_by_shot(shots, presence=presence)
+    assert r.status == "unresolved" and "hold only 20%" in r.reason
+
+
+def test_runner_weighs_per_shot_footage_by_time_on_screen(monkeypatch):
+    from types import SimpleNamespace
+    import app.pipeline.runner as R
+    from app.pipeline.team_clustering import TeamResult
+    seen = {}
+    monkeypatch.setattr(R, "cluster_teams", lambda feats, **kw: TeamResult("unresolved", "", {}))
+    def by_shot(features_by_shot, **kw):
+        seen.update(kw)
+        return TeamResult("unresolved", "", {}, method="per_shot")
+    monkeypatch.setattr(R, "cluster_teams_by_shot", by_shot)
+    R._cluster_kits([SimpleNamespace(track_id="t1", shot_id="s1", observations=[0, 1, 2])], {"t1": []})
+    assert seen["presence"] == {"t1": 3.0}
+
+
 def test_global_grouping_still_used_when_it_resolves():
     rng = np.random.default_rng(13)
     r = cluster_teams({**_shot_feats("w", WHITE_KIT, 5, rng), **_shot_feats("y", YELLOW_KIT, 5, rng)})

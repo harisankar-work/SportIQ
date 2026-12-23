@@ -10,6 +10,7 @@
 | Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
 | Real footage: kit grouping with crowds and a third shirt colour (Amendment 12) | ⚠️ Hand check of crop montages on the 3 demo clips (below); no labelled evaluation |
+| Real footage: per-shot kit pairs need most of the footage (Amendment 13) | ⚠️ 2,107 replays of kit grouping on saved shirt colours of the 3 demo clips (below); no labelled evaluation |
 | Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
 **The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
@@ -157,7 +158,7 @@ Amendment 12, with YOLOX-S, on the three demo clips (overlay video off). **This 
 
 **Designing the third-colour fallback.** With the crowded shots set aside, the match shot's two kits did not pass the separation test (2.1). Split into three colour groups, the third was officials and staff: its 24 segments were the referee and assistant referees, suited bench staff and stewards, on screen 0.5 times as much as the less-seen kit. Without it the kits separate at 3.9 to 4.2. Two other ideas were measured and dropped. A colour-distance limit could not catch the World Cup referees in black: their shirts are mostly dropped as near-black pixels, so what is left is grass and skin, and one sits closer to the maroon centre than some maroon players do. The share of near-black shirt pixels did not separate them either (0.02 to 0.05 for the referees, 0.02 for an unresolved player).
 
-**Stability.** The fallback was replayed 100 times on Real Madrid–Juventus with a random 10% or 20% of segments left out. Whenever it ran (71 and 55 times), it found yellow against white. 20 and 24 replays abstained. The rest were resolved by the existing two-group test, and that test is fragile here: 8 and 16 replays passed it with a wrong pair (dark clothing against light, or grey against white). On the full clip the two-group test abstains, so the real run is not affected, but it is an existing weakness of kit grouping on footage with many non-players.
+**Stability.** The fallback was replayed 100 times on Real Madrid–Juventus with a random 10% or 20% of segments left out. Whenever it ran (71 and 55 times), it found yellow against white. 20 and 24 replays abstained. The rest were resolved, but 8 and 16 replays ended with a wrong pair (dark clothing against light, or grey against white). This was first put down to the whole-clip two-group test. A later re-check found the wrong pairs came from the per-shot fallback, which Amendment 13 now makes abstain (next section). The real run was not affected.
 
 **Results** (every grouped segment labelled from three crops, as in the YOLOX table above):
 
@@ -170,6 +171,27 @@ Amendment 12, with YOLOX-S, on the three demo clips (overlay video off). **This 
 - **Real Madrid–Juventus.** Both crowded shots are set aside (71 segments: the ceremony and the grey jackets), and the 24 officials and staff segments stay unresolved. Real players in the right group stay about the same (44 against about 45), and clearly wrong segments fall from about 66 to 7. All grouped segments are in the match shot now. The stewards' yellow vests and the staff's white jackets are too close to the kits for colour to tell apart. This pass counted swaps and shared boxes a little more strictly than the earlier one, so 19 against about 16 is not a real difference.
 - **NK Nafta and World Cup:** identical groups (no crowded shot, and the two kits separate without the fallback). The World Cup referee and assistant referee in black are still in the maroon group (3 segments).
 - **Synthetic clip:** unchanged (no shot has more than 11 of one kit on screen, and the two kits separate).
+
+## Kit grouping: per-shot pairs need most of the footage (23 Dec 2026)
+
+Amendment 13. **These are replays on the clips the rule was designed on, not an evaluation**: they show the rule removes the wrong pairs seen there, not how well it works elsewhere.
+
+**What was replayed.** Shirt colours were saved at every observation of every stable segment from seven analyses of the three demo clips: NK Nafta, World Cup and Real Madrid–Juventus with each detector, plus a fresh YOLOX run of Real Madrid–Juventus on the current code. The runner's own kit grouping (crowd rule, third colour and per-shot fallback included) ran on all segments, then 100 times each with a random 10%, 20% and 30% of segments left out: 301 groupings per analysis, 2,107 in all. A pair counts as right when it matches the full-clip pair, which was checked by hand on crops for every clip (yellow against white on Real Madrid–Juventus).
+
+**Finding.** Every whole-clip two-group decision in the replays was right; this corrects the stability note in the previous section. All the wrong results came from the per-shot fallback, on Real Madrid–Juventus: 44 of 301 replays on each YOLOX run. Each time, whole-clip grouping abstained and the sideline shot was the only shot that separated on its own. With fewer of its segments it was under the 11-on-screen limit, so it stayed in. The ceremony shot had been set aside by the crowd rule (83 of the 88) or did not separate, and the long match shot did not separate on its own. Per-shot grouping then took its pair from the sideline shot alone: dark coats against white jackets, or grey against bright white.
+
+**Designing the rule.** The share of the time on screen held by the shots that agree with the reference pair separated the two cases. With per-shot grouping forced on every analysis, the right pair came with 81% to 100% (NK Nafta 84% with one shot unresolved, Real Madrid–Juventus with the blob detector 81%, World Cup 100%). The wrong pairs held at most 35% in the replays, and 14% on the full clip. Half is a plain majority and sits between the two. One other idea was measured and dropped: checking whether each kit group splits cleanly into two again. Right shots also split strongly, because a keeper or referee inside a kit group forms a small group of its own (13.5 against a kit separation of 4.05 on one NK Nafta shot), so it could not tell right from wrong.
+
+**Results:**
+
+| Replays | Before | After |
+|---|---|---|
+| Ending with a wrong kit pair | 88 of 2,107 (44 on each YOLOX run of Real Madrid–Juventus) | 0 |
+| Abstaining, YOLOX runs of Real Madrid–Juventus | 69 and 49 of 301 | 113 and 93 of 301 |
+| NK Nafta, World Cup, Real Madrid–Juventus with the blob detector | 301 of 301 right, each | unchanged |
+
+- **Full clips:** whole-clip grouping resolves on all three demo clips, so their results are unchanged, as is the synthetic clip.
+- **The cost:** on Real Madrid–Juventus, 44 more replays in each run abstain instead of naming a wrong pair. Abstaining is the intended result when nothing confirms a pair.
 
 ## Methodology
 

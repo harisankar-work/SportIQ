@@ -77,7 +77,7 @@ def _cluster_kits(tracks: list, features: dict[str, list[np.ndarray]]) -> TeamRe
             by_shot[t.shot_id][t.track_id] = features.get(t.track_id, [])
         # Use its result either way: when it abstains, its reason says why (no shot separates,
         # or shots disagree on the kit pair) and results keep the per-shot statuses.
-        team = cluster_teams_by_shot(by_shot)
+        team = cluster_teams_by_shot(by_shot, presence=presence)
     return team
 
 

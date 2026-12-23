@@ -258,10 +258,18 @@ def cluster_teams(
     )
 
 
+# A kit pair is the teams' kits only if most of the footage shows it. Per shot, a sideline or bench shot (staff
+# in one colour, a few people in another) can separate cleanly while the main match shot does not separate on
+# its own; its pair then became the "teams" (Amendment 13). The shots that agree with the reference pair must
+# hold at least this share of the time on screen of every track segment that was grouped.
+MIN_REFERENCE_COVERAGE = 0.5
+
+
 def cluster_teams_by_shot(
     features_by_shot: dict[str, dict[str, list[np.ndarray]]],
     max_match_distance: float = 30.0,
     min_match_margin: float = 0.6,
+    presence: dict[str, float] | None = None,
 ) -> TeamResult:
     """Fallback when whole-clip grouping abstains: group each camera shot on its own.
 
@@ -272,7 +280,10 @@ def cluster_teams_by_shot(
     when the tied shots show the same pair; otherwise it abstains); every
     other resolved shot is aligned to it (or swapped) only if its two centres clearly match the
     reference ones. Shots that cannot be aligned keep all tracks unresolved,
-    so an unrelated pair of colours never becomes a "team".
+    so an unrelated pair of colours never becomes a "team". If the shots that
+    agree hold less than MIN_REFERENCE_COVERAGE of the time on screen
+    (``presence``: observed frames per track; without it every track counts
+    once), the rest of the clip does not confirm the pair and it abstains.
     """
     all_tids = [tid for feats in features_by_shot.values() for tid in feats]
     per_shot = {sid: cluster_teams(feats, allow_third_colour=False) for sid, feats in features_by_shot.items()}
@@ -335,8 +346,26 @@ def cluster_teams_by_shot(
         aligned.append(sid); seps.append(r.separation or 0.0)
         for tid, (lab, conf) in r.assignments.items():
             assignments[tid] = (mapping[lab], conf) if lab in mapping else (lab, conf)
+
+    def on_screen(sid: str) -> float:
+        return sum(float((presence or {}).get(tid, 1.0))
+                   for tid, fs in features_by_shot[sid].items() if len(fs) >= MIN_FEATURES_PER_TRACK)
+    total = sum(on_screen(sid) for sid in features_by_shot)
+    coverage = sum(on_screen(sid) for sid in aligned) / max(total, 1e-6)
+    if coverage < MIN_REFERENCE_COVERAGE:
+        for sid in aligned:
+            shots[sid] = {"status": "unconfirmed", "separation": shots[sid]["separation"]}
+        return TeamResult(
+            "unresolved",
+            f"Kit colours were grouped per camera shot, but the {len(aligned)} shot{'s' if len(aligned) != 1 else ''} "
+            f"that agree on a kit pair hold only {coverage:.0%} of the track segments' time on screen (at least "
+            f"{MIN_REFERENCE_COVERAGE:.0%} is needed), so the rest of the clip does not confirm that pair as the "
+            f"teams' kits.",
+            {tid: ("unresolved", 0.0) for tid in all_tids}, method="per_shot", shots=shots,
+        )
     reason = (f"Kit colours were mixed across the clip, so they were grouped per camera shot: "
-              f"{len(aligned)} of {len(per_shot)} shots matched the reference shot's two kits (the pair most shots agree on); the rest stay unresolved.")
+              f"{len(aligned)} of {len(per_shot)} shots matched the reference shot's two kits (the pair most shots "
+              f"agree on), holding {coverage:.0%} of the track segments' time on screen; the rest stay unresolved.")
     colours = {k: _lab_to_bgr(v) for k, v in ref.items()}
     return TeamResult("resolved", reason, assignments, colours, round(float(np.median(seps)), 3),
                       method="per_shot", centres_lab=dict(ref), shots=shots)
