@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from app.demo import synthetic as S
 from app.pipeline import broadcast as BC
-from app.pipeline.camera_motion import CameraMotionEstimator
+from app.pipeline.camera_motion import CameraMotionEstimator, PictureShift
 from app.pipeline.runner import _propagate_calibration
 from app.schemas import AnalysisConfig
 
@@ -37,6 +37,18 @@ def test_camera_motion_reports_lost_on_non_pitch_frames():
     est.update(_frame(1.0))
     blank = np.zeros((720, 1280, 3), np.uint8)
     assert est.update(blank).status == "lost"
+
+
+def test_picture_shift_follows_the_pan_and_is_unknown_when_nothing_matches():
+    shift, t0, t1 = PictureShift(), 2.0, 2.2
+    assert shift.update(_frame(t0)) is None  # nothing to compare with yet
+    M = shift.update(_frame(t1))
+    for p in [(40.0, 20.0), (60.0, 50.0), (52.5, 34.0)]:
+        then, now = (S.project(S.camera_at(t), [p]).reshape(2) for t in (t0, t1))
+        assert np.linalg.norm(M[:, :2] @ then + M[:, 2] - now) < 3
+    assert shift.update(np.zeros((720, 1280, 3), np.uint8)) is None
+    shift.reset()
+    assert shift.update(_frame(t1)) is None  # a new shot starts afresh
 
 
 def test_propagation_skips_frames_beyond_a_lost_step():

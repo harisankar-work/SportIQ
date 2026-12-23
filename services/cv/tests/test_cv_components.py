@@ -345,6 +345,64 @@ def test_rejoin_refuses_a_very_different_box_size():
     assert len(trk.all_tracks()) == 2
 
 
+def _slide(dx, dy=0.0):
+    return np.array([[1, 0, dx], [0, 1, dy]], float)
+
+
+def _whip_pan(told):
+    """Two players 60 px apart stand still; then the camera pans so each lands where the other just was, and beyond."""
+    trk = ShotLocalTracker(TrackerConfig())
+    trk.reset("shot_001")
+    x = 600.0
+    for k in range(8):
+        pan = -60.0 if k >= 4 else 0.0
+        x += pan
+        trk.update([Detection(_box(x), 0.9), Detection(_box(x + 60), 0.9)], k * 0.2, k, camera=_slide(pan) if told else None)
+    return trk
+
+
+def test_players_keep_their_tracks_through_a_fast_pan():
+    tracks = _whip_pan(told=True).all_tracks()
+    assert len(tracks) == 2 and all(len(t.observations) == 8 for t in tracks)
+    first = [o.bbox_xyxy[0] for o in tracks[0].observations]
+    assert first == [600, 600, 600, 600, 540, 480, 420, 360]  # the same player all along, not the one beside them
+    unaware = _whip_pan(told=False).all_tracks()  # what the camera did to the tracks before
+    assert [o.bbox_xyxy[0] for o in unaware[0].observations] != first
+
+
+def test_player_running_along_with_the_camera_keeps_their_track():
+    trk = ShotLocalTracker(TrackerConfig())
+    trk.reset("shot_001")
+    for k in range(6):  # the pan starts at once and the player stays in the middle of the picture
+        trk.update([Detection(_box(600), 0.9)], k * 0.2, k, camera=_slide(-90) if k >= 2 else _slide(0))
+    assert len(trk.all_tracks()) == 1 and len(trk.all_tracks()[0].observations) == 6 and trk.rejoin_count == 0
+
+
+def test_lost_player_is_rejoined_after_the_camera_moved():
+    def run(camera):
+        trk = ShotLocalTracker(TrackerConfig())
+        trk.reset("shot_001")
+        for k in range(5):
+            trk.update([Detection(_box(400), 0.9)], k * 0.2, k)
+        for k in range(5, 11):  # hidden while the camera pans 40 px a picture
+            trk.update([], k * 0.2, k, camera=camera)
+        trk.update([Detection(_box(400 - 6 * 40), 0.9)], 11 * 0.2, 11)
+        return trk
+    assert len(run(_slide(-40)).all_tracks()) == 1
+    assert len(run(None).all_tracks()) == 2
+
+
+def test_camera_zoom_scales_what_the_tracker_expects():
+    trk = ShotLocalTracker(TrackerConfig())
+    trk.reset("shot_001")
+    for k in range(3):
+        trk.update([Detection(_box(200), 0.9)], k * 0.2, k)
+    trk.active[0].predict()
+    trk.active[0].move_with_camera(np.array([[1.2, 0, 0], [0, 1.2, 0]]))
+    assert np.allclose(trk.active[0].predicted_box, [v * 1.2 for v in _box(200)], atol=1.0)
+    assert trk.active[0].last_motion() == (0.0, 0.0)
+
+
 def test_two_hidden_players_each_get_their_own_track_back():
     trk = ShotLocalTracker(TrackerConfig())
     trk.reset("shot_001")

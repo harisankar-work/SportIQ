@@ -1356,3 +1356,14 @@ The last item on the Release 1.1 list. `/compare?a=<analysis>&b=<analysis>` puts
 - **What the page warns about.** Different frame rates, detectors or trackers. Kit A and kit B are named separately in each analysis, so kit A on one side may be kit B on the other; SportIQ does not match them up. Each activity map has its own colour scale.
 - **Missing figures** say "Not available", never 0, and get no change.
 - **Limits.** Two uploads of the same file count as different clips, because each upload has its own ID. The picker lists the 100 newest analyses.
+
+## Amendment 18 (23 Dec 2026): the tracker allows for camera movement
+
+The first held-out tracking test showed that most track changes came with fast camera movement: a pan carries every player away from where the tracker expects them, often onto a team-mate.
+
+- **Measuring the camera.** For each analysed picture, corners of the whole picture (players left out) are followed from the previous one on a half-size copy, or a quarter-size copy if that fails, and a pan, zoom and small roll is fitted. It always runs; it does not need a pitch calibration and is separate from the one used to carry a calibration through a shot.
+- **Using it.** Each track's prediction, speed and last known places move with the camera before boxes are matched, and before a lost track is rejoined.
+- **Running along with the pan.** A player who keeps pace with the camera stays put in the picture. Tracks still unmatched are tried once more there, with a stricter limit.
+- **When the camera can't be measured** (heavy blur, a big jump), that picture is tracked as before.
+- **Unchanged.** Tracks still end at every camera cut, IDs are shot-local, and no appearance model or identity is used. The tracker version is 0.4.0.
+- **Evidence.** Designed on the demo clips, then scored once on the held-out clips. See `docs/EVALUATION.md`.
