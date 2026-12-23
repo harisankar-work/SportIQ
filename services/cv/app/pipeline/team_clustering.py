@@ -107,6 +107,7 @@ def cluster_teams(
     min_separation: float = 2.5,
     min_centre_distance: float = 18.0,
     min_track_confidence: float = 0.35,
+    max_other_share: float = 1 / 3,
 ) -> TeamResult:
     ids, feats = [], []
     for tid, fs in track_features.items():
@@ -145,7 +146,12 @@ def cluster_teams(
     for i, tid in enumerate(ids):
         near, far = sorted(d[i])
         conf = float((far - near) / (far + near + 1e-6))
-        if near > outlier_limit or conf < min_track_confidence:
+        # Frames whose shirt looks like neither kit: a track that swapped from a player to a referee or
+        # keeper keeps a team-like median colour, but a third or more of its frames show the third colour.
+        frames = np.stack(track_features[tid]).astype(np.float32) * LAB_WEIGHTS
+        frame_near = np.linalg.norm(frames[:, None, :] - centres[None, :, :], axis=2).min(axis=1)
+        other_share = float(np.mean(frame_near > outlier_limit))
+        if near > outlier_limit or conf < min_track_confidence or other_share >= max_other_share:
             assignments[tid] = ("unresolved", round(conf, 3))
         else:
             assignments[tid] = (names[int(np.argmin(d[i]))], round(conf, 3))

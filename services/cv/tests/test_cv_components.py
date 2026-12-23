@@ -72,6 +72,77 @@ def test_trees_behind_the_pitch_are_not_players():
     assert len(dets) == 2 and all(d.bbox_xyxy[1] >= 200 for d in dets)
 
 
+def test_players_standing_in_a_worn_strip_are_split_out():
+    # A thin strip of worn, dirt-coloured ground across the far side joins the players standing in it into
+    # one blob far wider than a person; it used to be rejected whole, losing every far-side player.
+    img = solid(GREEN, 360, 640)
+    img[100:106, 20:620] = (70, 100, 130)  # worn run-off, thinner than a distant player is tall
+    for x in (150, 300, 450):
+        img[80:130, x:x + 14] = (200, 80, 40)  # three players standing in it
+    dets = PitchBlobDetector().predict(img)
+    assert len(dets) == 3
+    assert sorted(round(d.bbox_xyxy[0]) for d in dets) == [150, 300, 450]
+
+
+def test_a_lump_of_the_strip_itself_is_not_a_player():
+    # A taller patch of the same worn ground is upright after the split, but it looks like the strip it
+    # was joined to, so it is not reported.
+    img = solid(GREEN, 360, 640)
+    img[100:106, 20:620] = (70, 100, 130)
+    img[90:130, 300:316] = (70, 100, 130)
+    img[80:130, 450:464] = (200, 80, 40)  # one real player
+    dets = PitchBlobDetector().predict(img)
+    assert [round(d.bbox_xyxy[0]) for d in dets] == [450]
+
+
+def test_a_box_far_taller_than_the_rest_of_the_frame_is_dropped():
+    # Advertising boards or a goal frame inside the pitch outline can pass as one huge "player".
+    def frame(n_players):
+        img = solid(GREEN, 720, 1280)
+        for k in range(n_players):
+            img[400:440, 300 + 90 * k:314 + 90 * k] = (200, 80, 40)
+        img[100:350, 40:110] = (40, 40, 200)  # 250 px tall, six times the players' 40 px
+        return img
+    tall = lambda dets: [d for d in dets if d.bbox_xyxy[3] - d.bbox_xyxy[1] > 200]
+    dets = PitchBlobDetector().predict(frame(7))
+    assert len(dets) == 7 and not tall(dets)
+    # With too few boxes to judge what is typical, nothing is dropped.
+    assert len(tall(PitchBlobDetector().predict(frame(3)))) == 1
+
+
+def _hsv_image(rows):
+    import cv2 as _cv2
+    img = np.zeros((360, 640, 3), np.uint8)
+    for (y1, y2, x1, x2), hsv in rows:
+        img[y1:y2, x1:x2] = hsv
+    return _cv2.cvtColor(img, _cv2.COLOR_HSV2BGR)
+
+
+def test_a_fluorescent_yellow_shirt_is_not_grass():
+    # A referee's yellow shirt sits inside the green hue range. Taken for grass, it cut the referee down to
+    # black shorts, and the "shirt colour" then came from the shorts.
+    img = _hsv_image([
+        ((0, 360, 0, 640), (40, 125, 136)),    # pitch
+        ((100, 130, 300, 316), (35, 170, 235)),  # yellow shirt: brighter and yellower than the grass
+        ((130, 150, 300, 316), (0, 0, 20)),      # black shorts
+    ])
+    dets = PitchBlobDetector().predict(img)
+    assert len(dets) == 1
+    assert dets[0].bbox_xyxy[1] <= 101 and dets[0].bbox_xyxy[3] >= 149
+
+
+def test_sunlit_half_of_a_shadowed_pitch_is_still_grass():
+    # Sunlit grass is much brighter than the shadowed grass at the bottom of the frame, but not yellower.
+    img = _hsv_image([
+        ((0, 180, 0, 640), (40, 120, 210)),  # sunlit far half
+        ((180, 360, 0, 640), (40, 130, 120)),  # shadowed near half
+    ])
+    img[100:140, 200:214] = (200, 80, 40)
+    img[250:290, 400:414] = (40, 40, 200)
+    dets = PitchBlobDetector().predict(img)
+    assert sorted(round(d.bbox_xyxy[0]) for d in dets) == [200, 400]
+
+
 def test_green_kit_is_not_mistaken_for_grass():
     # A dark green shirt on a lighter pitch: the shirt colour must come from the shirt itself.
     from app.pipeline.team_clustering import torso_feature
@@ -230,6 +301,35 @@ def test_outlier_kit_is_left_unresolved():
     r = cluster_teams(feats)
     assert r.status == "resolved"
     assert r.assignments["referee"][0] == "unresolved"
+
+
+def test_track_that_swapped_to_a_referee_is_left_unresolved():
+    # The tracker swapped from a player to the referee: the median colour still looks like the team, but
+    # three of seven frames show a colour from neither kit. One odd frame alone does not unresolve a track.
+    rng = np.random.default_rng(4)
+    team, ref = np.array([60, 180, 160], np.float32), np.array([250, 108, 250], np.float32)
+    feats = {**_feats((60, 180, 160), 5, rng), **_feats((140, 120, 80), 5, rng),
+             "swapped": [team] * 4 + [ref] * 3, "one_odd_frame": [team] * 6 + [ref]}
+    r = cluster_teams(feats)
+    assert r.status == "resolved"
+    assert r.assignments["swapped"][0] == "unresolved"
+    assert r.assignments["one_odd_frame"][0] == r.assignments["t60_0"][0]
+
+
+
+def test_shirt_colour_samples_cover_the_whole_track():
+    # On the World Cup clip a track began in a box shared with an opposing player; sampling only its
+    # first seconds gave it the wrong kit although it showed its own player alone for 13 more seconds.
+    from app.pipeline.runner import MAX_COLOUR_SAMPLES, sample_colour_now
+    samples, stride = [], 2
+    for n in range(1, 101):
+        due, stride = sample_colour_now(n, samples, stride)
+        if due:
+            samples.append(n)
+    assert len(samples) <= MAX_COLOUR_SAMPLES
+    assert min(samples) == 1 and max(samples) >= 85
+    gaps = np.diff(samples)
+    assert gaps.max() == gaps.min()  # evenly spaced
 
 
 # ---------------- pitch calibration ----------------

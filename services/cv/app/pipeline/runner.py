@@ -33,6 +33,24 @@ class AnalysisCancelled(Exception):
 # Torso colours are medians in OpenCV's 8-bit Lab. Rival kits are normally far further apart than this;
 # the same shirt under changing light and blur stays within it.
 REJOIN_MAX_KIT_DISTANCE = 30.0
+# Shirt-colour samples kept per track. They are spread over the whole track (see sample_colour_now):
+# taking only the first ones let a track that began in a box shared with another player take that
+# player's kit even when it showed its own player alone for the rest of the shot.
+MAX_COLOUR_SAMPLES = 12
+
+
+def sample_colour_now(n_observations: int, samples: list, stride: int) -> tuple[bool, int]:
+    """Whether to sample a track's shirt colour at its n-th observation, and the sampling stride to keep.
+
+    Samples every `stride`-th observation. When `samples` is full, every other sample is dropped (in
+    place) and the stride doubles, so the samples always cover the track from start to end.
+    """
+    if n_observations % stride != 1 % stride:
+        return False, stride
+    if len(samples) >= MAX_COLOUR_SAMPLES:
+        del samples[1::2]
+        stride *= 2
+    return True, stride
 
 
 STANDARD_LIMITATIONS = [
@@ -90,6 +108,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         )
     )
     features: dict[str, list[np.ndarray]] = defaultdict(list)
+    colour_stride: dict[str, int] = defaultdict(lambda: 2)
     number_reads: dict[str, list[JN.NumberRead]] = defaultdict(list)
     digit_classifier = JN.get_classifier() if enable_numbers else None
     trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=15))
@@ -148,7 +167,11 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             ob = t.observations[-1]
             boxes.append((t.track_id, ob.bbox_xyxy, ob.confidence))
             trails[t.track_id].append(tuple(int(v) for v in ob.footpoint))
-            if enable_team and len(t.observations) % 2 == 1 and len(features[t.track_id]) < 12:
+            due = False
+            if enable_team:
+                due, colour_stride[t.track_id] = sample_colour_now(
+                    len(t.observations), features[t.track_id], colour_stride[t.track_id])
+            if due:
                 feat = torso_feature(f.image, ob.bbox_xyxy)
                 if feat is not None:
                     features[t.track_id].append(feat)
