@@ -1,0 +1,383 @@
+{
+ "schema": "sportiq-follow-marks/1",
+ "name": "futve_2026",
+ "clip": "futve_zulia_portuguesa.webm",
+ "clip_sha256": "3a4598bdbb441c50948a3f0803c4038e714e24addd079945d42d0b2763f29120",
+ "seconds": 5,
+ "pictures_per_second": 5,
+ "left_out": [
+  {
+   "file": "002.png",
+   "why": "camera cut"
+  },
+  {
+   "file": "003.png",
+   "why": "camera cut"
+  },
+  {
+   "file": "005.png",
+   "why": "camera cut"
+  },
+  {
+   "file": "006.png",
+   "why": "fewer than 4 people marked"
+  },
+  {
+   "file": "007.png",
+   "why": "camera cut"
+  },
+  {
+   "file": "008.png",
+   "why": "fewer than 4 people marked"
+  },
+  {
+   "file": "011.png",
+   "why": "fewer than 4 people marked"
+  },
+  {
+   "file": "012.png",
+   "why": "camera cut"
+  },
+  {
+   "file": "014.png",
+   "why": "camera cut"
+  }
+ ],
+ "app_cut_finder_disagreed": [
+  "002.png",
+  "012.png"
+ ],
+ "usable_but_not_needed": [
+  "004.png",
+  "010.png"
+ ],
+ "pieces": [
+  {
+   "start_frame": "001.png",
+   "t": 1607.14,
+   "folder": "follow_001",
+   "width": 1280,
+   "height": 720,
+   "sha256": "9bccaa244780562342308670ec12e903e137eaefb939cd118499ad6c6394d96e",
+   "people": [
+    {
+     "start": [
+      1244.0,
+      309.3
+     ],
+     "status": "done",
+     "clicks": [
+      "hidden",
+      "hidden",
+      "hidden",
+      "hidden",
+      "hidden"
+     ]
+    },
+    {
+     "start": [
+      146.7,
+      464.0
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       200.5,
+       466.1
+      ],
+      [
+       138.3,
+       472.6
+      ],
+      [
+       214.4,
+       468.3
+      ],
+      [
+       262.6,
+       484.4
+      ],
+      [
+       305.5,
+       470.4
+      ]
+     ]
+    },
+    {
+     "start": [
+      978.7,
+      360.0
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       960.5,
+       350.4
+      ],
+      [
+       816.9,
+       348.2
+      ],
+      [
+       822.2,
+       327.8
+      ],
+      [
+       786.9,
+       351.4
+      ],
+      [
+       737.6,
+       343.9
+      ]
+     ]
+    },
+    {
+     "start": [
+      664.0,
+      305.3
+     ],
+     "status": "skipped",
+     "clicks": []
+    }
+   ]
+  },
+  {
+   "start_frame": "009.png",
+   "t": 3321.43,
+   "folder": "follow_009",
+   "width": 1280,
+   "height": 720,
+   "sha256": "f93db4625c6beb16397981c227149e79f155628ec6f718371600f1eb944620df",
+   "people": [
+    {
+     "start": [
+      404.0,
+      181.3
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       508.1,
+       188.5
+      ],
+      [
+       660.4,
+       201.3
+      ],
+      [
+       709.7,
+       213.1
+      ],
+      [
+       810.5,
+       199.2
+      ],
+      [
+       896.2,
+       215.3
+      ]
+     ]
+    },
+    {
+     "start": [
+      52.0,
+      198.7
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       162.9,
+       203.5
+      ],
+      [
+       351.6,
+       230.3
+      ],
+      [
+       468.5,
+       242.1
+      ],
+      [
+       588.5,
+       249.6
+      ],
+      [
+       645.4,
+       250.7
+      ]
+     ]
+    },
+    {
+     "start": [
+      768.0,
+      333.3
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       829.7,
+       312.8
+      ],
+      [
+       957.3,
+       321.4
+      ],
+      [
+       1036.6,
+       354.6
+      ],
+      [
+       1185.7,
+       376.1
+      ],
+      [
+       1277.9,
+       405.0
+      ]
+     ]
+    },
+    {
+     "start": [
+      1277.3,
+      221.3
+     ],
+     "status": "done",
+     "clicks": [
+      "hidden",
+      "hidden",
+      "hidden",
+      "hidden",
+      "hidden"
+     ]
+    }
+   ]
+  },
+  {
+   "start_frame": "013.png",
+   "t": 4178.57,
+   "folder": "follow_013",
+   "width": 1280,
+   "height": 720,
+   "sha256": "98d8a1e1ebfb7952a045d3968cd0e30231f1b29c1bc6a8eccae95f7da20f1ac8",
+   "people": [
+    {
+     "start": [
+      702.7,
+      273.3
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       566.0,
+       292.5
+      ],
+      [
+       370.9,
+       315.0
+      ],
+      [
+       327.0,
+       343.9
+      ],
+      [
+       357.0,
+       347.1
+      ],
+      [
+       360.2,
+       301.0
+      ]
+     ]
+    },
+    {
+     "start": [
+      1220.0,
+      281.3
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       950.9,
+       275.3
+      ],
+      [
+       680.7,
+       295.7
+      ],
+      [
+       637.9,
+       323.6
+      ],
+      [
+       536.0,
+       346.1
+      ],
+      [
+       529.6,
+       310.7
+      ]
+     ]
+    },
+    {
+     "start": [
+      1165.3,
+      324.0
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       789.0,
+       304.3
+      ],
+      [
+       440.6,
+       316.0
+      ],
+      [
+       402.0,
+       322.5
+      ],
+      [
+       433.1,
+       341.8
+      ],
+      [
+       506.0,
+       337.5
+      ]
+     ]
+    },
+    {
+     "start": [
+      522.7,
+      246.7
+     ],
+     "status": "done",
+     "clicks": [
+      [
+       466.3,
+       251.7
+      ],
+      [
+       362.3,
+       245.3
+      ],
+      [
+       383.8,
+       243.1
+      ],
+      [
+       407.4,
+       239.9
+      ],
+      [
+       412.7,
+       231.4
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

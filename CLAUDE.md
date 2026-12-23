@@ -14,7 +14,7 @@ Full spec: `docs/PRODUCT_SPEC.md`. Read the relevant section before changing beh
 - Do not commit secrets, footage, or model weights (see `.gitignore`).
 - `scripts/fetch_demo_clips.py` fetches only its listed, licence-checked Wikimedia Commons files (SHA-1 pinned) into git-ignored `data/demo_clips/`. Add a clip only after reading its Commons licence and recording it in `docs/DATA_SOURCES.md`; never extend it to YouTube or other sites. Demo clips are single matches of at most 2 minutes: no compilations or tributes (Amendment 8).
 - `scripts/fetch_models.py` fetches only its listed detector weights (SHA-256 pinned, licence recorded in `docs/MODEL_CARD.md` / `docs/DATA_SOURCES.md`) into git-ignored `data/models/`. The default detector is YOLOX-S via `cv2.dnn` when those weights are installed (Amendment 11), the blob detector otherwise; tests pin `SPORTIQ_DETECTOR=pitch_blob` so they never depend on local weights.
-- `scripts/accuracy_test.py` marks (`data/annotations/*.marks.json`) are made by a person. Never create, edit or pre-fill them, never show detections on the marking page, and never tune the detector on that footage.
+- `scripts/accuracy_test.py` marks (`data/annotations/*.marks.json`) and `scripts/tracking_test.py` marks (`*.follow.json`) are made by a person. Never create, edit or pre-fill the clicks, never show detections or tracks on the marking pages, and never tune the detector or tracker on that footage.
 - Uploaded media is untrusted: validate signatures, never pass user strings to a shell, use opaque IDs, keep paths inside the data dir.
 
 ## Layout and conventions

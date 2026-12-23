@@ -70,13 +70,13 @@ def covered(box, area) -> float:
     return max(0.0, iw) * max(0.0, ih) / max(1e-9, (box[2] - box[0]) * (box[3] - box[1]))
 
 
-def match_frame(people, unsure, boxes):
+def pair_up(people, boxes) -> list[tuple[int, int]]:
     """Pair boxes with clicked people, at most one of each, so that as many people as possible are found.
 
     A box can only be paired with a click inside it. Where there is a choice, the click nearest the box's chest wins.
-    Returns "right", "wrong" or "ignored" for each box, and the index set of people who were found.
+    Returns (box index, person index) pairs.
     """
-    verdicts, found = ["wrong"] * len(boxes), set()
+    pairs = []
     if people and boxes:
         cost = np.full((len(boxes), len(people)), 1e6)
         for i, b in enumerate(boxes):
@@ -86,8 +86,16 @@ def match_frame(people, unsure, boxes):
                     cost[i, j] = abs((p[0] - b[0]) / w - 0.5) + abs((p[1] - b[1]) / h - 0.3)
         for i, j in zip(*linear_sum_assignment(cost)):
             if cost[i, j] < 1e6:
-                verdicts[i] = "right"
-                found.add(int(j))
+                pairs.append((int(i), int(j)))
+    return pairs
+
+
+def match_frame(people, unsure, boxes):
+    """Returns "right", "wrong" or "ignored" for each box, and the index set of people who were found."""
+    verdicts, found = ["wrong"] * len(boxes), set()
+    for i, j in pair_up(people, boxes):
+        verdicts[i] = "right"
+        found.add(j)
     for i, b in enumerate(boxes):
         if verdicts[i] == "wrong" and any(covered(b, u) >= IGNORE_OVERLAP for u in unsure):
             verdicts[i] = "ignored"
@@ -245,11 +253,12 @@ def apply_update(data: dict, body: dict) -> None:
 
 # ---------- marking page ----------
 
-def make_server(names: list[str], port: int) -> ThreadingHTTPServer:
-    """One page for all the named clips, their frames one after another."""
-    sets = {n: load_marks(n) for n in names}
-    order = [(n, i) for n, s in sets.items() for i in range(len(s["frames"]))]
-    files = {f"{n}/{f['file']}" for n, s in sets.items() for f in s["frames"]}
+def local_server(port: int, page: Path, state, files: set[str], update) -> ThreadingHTTPServer:
+    """Serve one marking page to this computer only.
+
+    `state()` gives the page its data, `files` are the pictures it may load (paths under FRAMES_DIR), and
+    `update(body)` stores one change, raising ValueError on a bad one.
+    """
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -274,11 +283,11 @@ def make_server(names: list[str], port: int) -> ThreadingHTTPServer:
             if not self._local():
                 self._json(403, {"error": "local use only"})
             elif path == "/":
-                self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                self._send(200, page.read_bytes(), "text/html; charset=utf-8")
             elif path == "/api/marks":
                 with lock:
-                    frames = [{**sets[n]["frames"][i], "file": f"{n}/{sets[n]['frames'][i]['file']}"} for n, i in order]
-                self._json(200, {"frames": frames})
+                    body = json.dumps(state()).encode()
+                self._send(200, body, "application/json")
             elif path.startswith("/frames/") and path[8:] in files:
                 self._send(200, (FRAMES_DIR / path[8:]).read_bytes(), "image/png")
             else:
@@ -295,13 +304,8 @@ def make_server(names: list[str], port: int) -> ThreadingHTTPServer:
                 body = json.loads(self.rfile.read(size))
                 if not isinstance(body, dict):
                     raise ValueError("bad body")
-                at = body.get("index")
-                if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at < len(order):
-                    raise ValueError("no such frame")
-                name, i = order[at]
                 with lock:
-                    apply_update(sets[name], {**body, "index": i})
-                    save_marks(name, sets[name])
+                    update(body)
             except (ValueError, TypeError) as e:
                 return self._json(400, {"error": str(e)})
             self._json(200, {"saved": True})
@@ -310,6 +314,31 @@ def make_server(names: list[str], port: int) -> ThreadingHTTPServer:
             pass
 
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def pick(order: list, body: dict):
+    """The entry of `order` that the page's `index` points at."""
+    at = body.get("index")
+    if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at < len(order):
+        raise ValueError("no such frame")
+    return order[at]
+
+
+def make_server(names: list[str], port: int) -> ThreadingHTTPServer:
+    """One page for all the named clips, their frames one after another."""
+    sets = {n: load_marks(n) for n in names}
+    order = [(n, i) for n, s in sets.items() for i in range(len(s["frames"]))]
+    files = {f"{n}/{f['file']}" for n, s in sets.items() for f in s["frames"]}
+
+    def state() -> dict:
+        return {"frames": [{**sets[n]["frames"][i], "file": f"{n}/{sets[n]['frames'][i]['file']}"} for n, i in order]}
+
+    def update(body: dict) -> None:
+        name, i = pick(order, body)
+        apply_update(sets[name], {**body, "index": i})
+        save_marks(name, sets[name])
+
+    return local_server(port, PAGE, state, files, update)
 
 
 # ---------- scoring ----------
