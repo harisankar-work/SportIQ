@@ -1,0 +1,27 @@
+// GitHub Codespaces / Dev Containers: runs the whole app (analysis API + web app) in the cloud,
+// so nothing runs on your own machine. See "Run it in GitHub Codespaces" in README.md.
+{
+  "name": "SportIQ",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+  },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "containerEnv": {
+    // Each forwarded port in a codespace is its own signed-in address, so the browser cannot call
+    // port 8000 directly. The web app passes /sportiq-api/* through to the API inside the codespace
+    // instead (apps/web/next.config.ts); port 8000 is never exposed.
+    "NEXT_PUBLIC_SPORTIQ_API_URL": "/sportiq-api",
+    "SPORTIQ_API_PROXY_TARGET": "http://127.0.0.1:8000"
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash .devcontainer/start.sh",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "SportIQ", "onAutoForward": "openBrowser" },
+    "8000": { "label": "SportIQ API (internal)", "onAutoForward": "ignore" }
+  },
+  "customizations": {
+    "vscode": { "extensions": ["ms-python.python"] }
+  }
+}
