@@ -466,6 +466,7 @@ function TrackCard({ track, palette, name, active, onSelect }: { track: Track; p
           {track.observed_frames} frames · conf {track.mean_detection_confidence.toFixed(2)}
           {track.quality_flags.length ? ` · ${track.quality_flags.join(", ").replaceAll("_", " ")}` : ""}
           {track.rejoins ? ` · picked up again after a gap${track.rejoins > 1 ? ` (${track.rejoins}×)` : ""}` : ""}
+          {track.split_from ? ` · split from T${track.split_from.split("_").pop()} where the shirt switched kit` : ""}
         </span>
       </button>
     </li>
