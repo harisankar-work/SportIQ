@@ -390,6 +390,84 @@ def test_team_clustering_resolves_clear_kits():
     assert len(a) == 1 and len(b) == 1 and a != b
 
 
+def test_crowded_kit_group_needs_more_than_a_team_for_a_sustained_time():
+    from app.pipeline.team_clustering import crowded_kit_groups
+    times = [i / 5 for i in range(10)]
+    assign = {f"c{i}": ("team_a", 0.9) for i in range(12)} | {f"p{i}": ("team_b", 0.9) for i in range(11)}
+    assign |= {f"u{i}": ("unresolved", 0.0) for i in range(20)}
+    appear = {f"c{i}": ("s1", times) for i in range(12)}                  # 12 at once for 2 s
+    appear |= {f"p{i}": ("s1", times) for i in range(11)}                 # a full team: 11 is allowed
+    appear |= {f"u{i}": ("s1", times) for i in range(20)}                 # unresolved tracks never count
+    crowded = crowded_kit_groups(assign, appear, min_frames=5)
+    assert crowded == {("s1", "team_a"): {"frames_over_limit": 10, "max_on_screen": 12}}
+    # The same 12 people for only 4 sampled frames (a double box, a passing opponent) are not a crowd.
+    short = {f"c{i}": ("s2", times[:4]) for i in range(12)}
+    assert crowded_kit_groups(assign, short, min_frames=5) == {}
+
+
+def test_crowded_shot_is_set_aside_and_the_kits_are_grouped_again():
+    # A pre-match ceremony: 20 people in light grey jackets on screen at once, close in colour to the white
+    # kit. Grouped with the match, they join the white group. Set aside, they stay unresolved and the two
+    # kits are learnt from the match shot alone.
+    from types import SimpleNamespace
+    from app.pipeline.runner import _group_kits
+    rng = np.random.default_rng(11)
+    times = [i / 5 for i in range(10)]
+    def track(tid, shot, centre):
+        obs = [SimpleNamespace(timestamp_seconds=t) for t in times]
+        return SimpleNamespace(track_id=tid, shot_id=shot, observations=obs), \
+            [np.array(centre, np.float32) + rng.normal(0, 2.0, 3) for _ in range(4)]
+    made = [track(f"w{i}", "play", (235, 128, 128)) for i in range(8)]
+    made += [track(f"y{i}", "play", (220, 110, 200)) for i in range(8)]
+    made += [track(f"g{i}", "ceremony", (200, 128, 126)) for i in range(20)]
+    tracks = [t for t, _ in made]
+    feats = {t.track_id: f for t, f in made}
+    mixed = cluster_teams(feats)
+    assert mixed.status == "resolved" and mixed.assignments["g0"][0] == mixed.assignments["w0"][0]
+    team = _group_kits(tracks, feats, {"play": "good", "ceremony": "good"}, sample_fps=5.0)
+    assert team.status == "resolved"
+    groups = {tid: lab for tid, (lab, _) in team.assignments.items()}
+    assert all(groups[f"g{i}"] == "unresolved" for i in range(20))
+    assert len({groups[f"w{i}"] for i in range(8)}) == 1 and len({groups[f"y{i}"] for i in range(8)}) == 1
+    assert groups["w0"] != groups["y0"] and "unresolved" not in (groups["w0"], groups["y0"])
+    assert team.crowded_shots == {"ceremony": {"max_on_screen": 20, "frames_over_limit": 10, "tracks_set_aside": 20}}
+    # Without a crowd nothing is set aside.
+    plain = _group_kits(tracks[:16], feats, {"play": "good"}, sample_fps=5.0)
+    assert plain.crowded_shots == {} and plain.status == "resolved"
+
+
+def _kits_with_officials():
+    # White and yellow kits (colours measured on the Real Madrid-Juventus clip) and a varied group of officials
+    # and staff between them that blurs both kits: two groups are not clearly separable.
+    rng = np.random.default_rng(0)
+    def group(centre, n, prefix, noise):
+        return {f"{prefix}{i}": [np.array(centre, np.float32) + rng.normal(0, noise, 3) for _ in range(4)] for i in range(n)}
+    return {**group((204, 127, 132), 12, "w", 14), **group((191, 125, 185), 12, "y", 14), **group((104, 140, 148), 12, "o", 16)}
+
+
+def test_third_shirt_colour_seen_less_is_set_aside():
+    feats = _kits_with_officials()
+    assert cluster_teams(feats, allow_third_colour=False).status == "unresolved"
+    presence = {k: 40.0 if k[0] in "wy" else 18.0 for k in feats}   # officials on screen less than half as much
+    r = cluster_teams(feats, presence=presence)
+    assert r.status == "resolved" and r.third_colour["segments"] == 12 and r.third_colour["presence_vs_kits"] < 0.6
+    groups = {tid: lab for tid, (lab, _) in r.assignments.items()}
+    assert all(groups[f"o{i}"] == "unresolved" for i in range(12))
+    assert len({groups[f"w{i}"] for i in range(12)}) == 1 and len({groups[f"y{i}"] for i in range(12)}) == 1
+    assert groups["w0"] != groups["y0"]
+    assert "third shirt colour" in r.reason
+
+
+def test_third_shirt_colour_seen_as_often_as_a_kit_still_abstains():
+    # If the third colour is on screen as much as a kit, there is no telling which group is not a team.
+    feats = _kits_with_officials()
+    r = cluster_teams(feats, presence={k: 40.0 for k in feats})
+    assert r.status == "unresolved" and r.third_colour == {}
+    # Per-shot grouping never sets a third colour aside.
+    from app.pipeline.team_clustering import cluster_teams_by_shot
+    assert cluster_teams_by_shot({"s1": feats}).status == "unresolved"
+
+
 def test_team_clustering_abstains_when_kits_overlap():
     rng = np.random.default_rng(1)
     feats = {**_feats((100, 130, 130), 5, rng, 6), **_feats((104, 132, 128), 5, rng, 6)}
