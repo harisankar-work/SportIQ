@@ -19,7 +19,7 @@ from .detection import build_detector, filter_detections
 from .media import inspect_media
 from .pitch_calibration import CalibrationError, calibrate, image_to_pitch, on_pitch
 from . import broadcast as BC
-from .camera_motion import CameraMotionEstimator, ShotMotionSummary
+from .camera_motion import CameraMotionEstimator, PictureShift, ShotMotionSummary
 from .sampling import sample_frames
 from .shot_detection import ShotSegmenter, green_ratio
 from . import shot_corrections as SC
@@ -202,6 +202,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     scale = 1.0
     frame_size = (info.width, info.height)
     motion = CameraMotionEstimator() if enable_pitch else None
+    picture_shift = PictureShift()  # so the tracker can allow for the camera moving
     cam_samples: dict[str, list[tuple[float, np.ndarray, str, int]]] = defaultdict(list)
     # Players the user picked as each kit (Amendment 14): found by box on the analysed frame, then
     # measured over the track segment that box belongs to (TC.picked_kit_samples).
@@ -217,6 +218,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         if segmenter.update(f.timestamp_seconds, f.image):
             tracker.reset(segmenter.current.shot_id)
             trails.clear()
+            picture_shift.reset()
             if motion is not None:
                 motion.reset()
         shot = segmenter.current
@@ -251,7 +253,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             c = det_colour[key]
             return c is None or float(np.linalg.norm(np.median(np.stack(seen), axis=0) - c)) <= REJOIN_MAX_KIT_DISTANCE
 
-        updated = tracker.update(dets, f.timestamp_seconds, f.index, compatible=same_kit if enable_team else None)
+        camera = picture_shift.update(f.image, [d.bbox_xyxy for d in dets])
+        updated = tracker.update(dets, f.timestamp_seconds, f.index, compatible=same_kit if enable_team else None, camera=camera)
 
         boxes = []
         for t in updated:
@@ -663,7 +666,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "model_name": detector.name,
             "model_version": detector.version,
             "model_weights": getattr(detector, "model_file", None),
-            "tracker": "sportiq-bytetrack-style 0.3.0 (shot-local, cv2.KalmanFilter + Hungarian, rejoin within shot, "
+            "tracker": "sportiq-bytetrack-style 0.4.0 (shot-local, cv2.KalmanFilter + Hungarian, allows for camera movement, rejoin within shot, "
                        "split at kit-colour changes)",
             "track_rejoin": enable_rejoin,
             "track_rejoins": tracker.rejoin_count,

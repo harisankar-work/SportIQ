@@ -4,9 +4,15 @@ A compact re-implementation of the ByteTrack association strategy
 (Zhang et al., 2022; reference code MIT-licensed) - written from the paper,
 not copied:
 
-1. Predict every track with a constant-velocity Kalman filter (cv2.KalmanFilter).
+1. Predict every track with a constant-velocity Kalman filter (cv2.KalmanFilter),
+   then move the prediction with the camera when the caller says how the picture
+   shifted (camera_motion.PictureShift). Without this a fast pan carries every
+   player away from their prediction, often onto a team-mate.
 2. Match high-confidence detections to tracks with the Hungarian algorithm on
    a buffered-IoU cost (boxes enlarged so sparse 5 FPS sampling still overlaps).
+   If the camera moved, tracks still unmatched are tried once more, more strictly,
+   where they would be had it not: players who run along with a pan stay put in
+   the picture.
 3. Match leftover tracks to low-confidence detections (recovers occluded players).
 4. Rejoin: before starting a new track, try to hand each unmatched
    high-confidence detection back to a track of the same shot that lost its
@@ -120,6 +126,7 @@ class Track:
     observations: list[Observation] = field(default_factory=list)
     lost_frames: int = 0
     predicted_box: tuple[float, float, float, float] | None = None
+    unmoved_box: tuple[float, float, float, float] | None = None  # the prediction before the camera's movement is added
 
     rejoins: int = 0
     rejoined_at: list[int] = field(default_factory=list)  # observation indices where a rejoin happened
@@ -132,19 +139,41 @@ class Track:
     def track_id(self) -> str:
         return f"{self.shot_id}_track_{self.local_id:02d}{self.suffix}"
 
+    # The last few footpoints as (time, x, y, box height), kept in the coordinates of the picture now showing.
+    recent: list[tuple[float, float, float, float]] = field(default_factory=list)
+
     def last_motion(self) -> tuple[float, float]:
-        """Footpoint velocity in px/s over the last few observations (0 when unknown)."""
-        obs = self.observations[-3:]
-        if len(obs) < 2 or obs[-1].timestamp_seconds <= obs[0].timestamp_seconds:
+        """Footpoint velocity in px/s over the last few observations, camera movement removed (0 when unknown)."""
+        if len(self.recent) < 2 or self.recent[-1][0] <= self.recent[0][0]:
             return 0.0, 0.0
-        dt = obs[-1].timestamp_seconds - obs[0].timestamp_seconds
-        (x0, y0), (x1, y1) = obs[0].footpoint, obs[-1].footpoint
-        return (x1 - x0) / dt, (y1 - y0) / dt
+        (t0, x0, y0, _), (t1, x1, y1, _) = self.recent[0], self.recent[-1]
+        return (x1 - x0) / (t1 - t0), (y1 - y0) / (t1 - t0)
+
+    def move_with_camera(self, camera: np.ndarray) -> None:
+        """Carry the prediction and the last known places along with the picture (2x3 map, previous -> now)."""
+        turn, size = camera[:, :2], float(np.hypot(camera[0, 0], camera[1, 0]))
+        s = self.kf.statePost.reshape(-1).astype(np.float64)
+        s[:2] = turn @ s[:2] + camera[:, 2]
+        s[4:6] = turn @ s[4:6]
+        s[[2, 3, 6, 7]] *= size
+        self.kf.statePre = s.astype(np.float32).reshape(8, 1)
+        self.kf.statePost = s.astype(np.float32).reshape(8, 1)
+        self.predicted_box = _to_xyxy(s[:4])
+        self.recent = [(t, *(turn @ (x, y) + camera[:, 2]), h * size) for t, x, y, h in self.recent]
 
     def predict(self) -> tuple[float, float, float, float]:
         state = self.kf.predict().reshape(-1)
-        self.predicted_box = _to_xyxy(state[:4])
+        self.predicted_box = self.unmoved_box = _to_xyxy(state[:4])
         return self.predicted_box
+
+    def run_with_camera(self, det: Detection) -> None:
+        """Restart the motion model on a player found where the picture had them: they run as fast as the camera pans."""
+        was, now = _to_cxcywh(self.predicted_box), _to_cxcywh(det.bbox_xyxy)
+        speed = self.kf.statePost.reshape(-1)[4:6] + np.float32([now[0] - was[0], now[1] - was[1]])
+        self.kf = _make_kalman(det.bbox_xyxy)
+        state = self.kf.statePost.copy()
+        state[4:6, 0] = speed
+        self.kf.statePost = state
 
     def update(self, det: Detection, timestamp: float, sample_index: int, correct: bool = True) -> None:
         # A brand-new track has no prior prediction (statePre/errorCovPre are
@@ -154,6 +183,8 @@ class Track:
         self.observations.append(
             Observation(timestamp, tuple(round(v, 1) for v in det.bbox_xyxy), det.confidence, sample_index)
         )
+        x1, y1, x2, y2 = det.bbox_xyxy
+        self.recent = [*self.recent[-2:], (timestamp, *footpoint_of(det.bbox_xyxy), y2 - y1)]
         self.lost_frames = 0
 
 
@@ -162,19 +193,18 @@ Compatible = Callable[[Track, Detection], bool]
 
 def rejoin_cost(track: Track, det: Detection, timestamp: float, cfg: TrackerConfig) -> float | None:
     """Footpoint distance (in box heights) from where the track's player should be now, or None if out of range."""
-    if not track.observations:
+    if not track.recent:
         return None
-    last = track.observations[-1]
-    gap = timestamp - last.timestamp_seconds
+    seen, fx, fy, height = track.recent[-1]
+    gap = timestamp - seen
     if gap <= 0 or gap > cfg.rejoin_max_gap_seconds + 1e-6:
         return None
-    h_last = max(1.0, last.bbox_xyxy[3] - last.bbox_xyxy[1])
+    h_last = max(1.0, height)
     h_det = max(1.0, det.bbox_xyxy[3] - det.bbox_xyxy[1])
     if max(h_last, h_det) / min(h_last, h_det) > cfg.rejoin_max_height_ratio:
         return None
     vx, vy = track.last_motion()
     horizon = min(gap, cfg.rejoin_motion_horizon_seconds)
-    fx, fy = last.footpoint
     px, py = fx + vx * horizon, fy + vy * horizon
     dx, dy = footpoint_of(det.bbox_xyxy)
     dist = float(np.hypot(dx - px, dy - py)) / ((h_last + h_det) / 2)
@@ -200,10 +230,11 @@ class ShotLocalTracker:
         self._next_id = 1
         self.shot_id = shot_id
 
-    def _assign(self, tracks: list[Track], dets: list[Detection], max_cost: float):
+    def _assign(self, tracks: list[Track], dets: list[Detection], max_cost: float, unmoved: bool = False):
         if not tracks or not dets:
             return [], list(range(len(tracks))), list(range(len(dets)))
-        cost = 1.0 - buffered_iou_matrix([t.predicted_box for t in tracks], [d.bbox_xyxy for d in dets], self.config.buffer_scale)
+        boxes = [t.unmoved_box if unmoved else t.predicted_box for t in tracks]
+        cost = 1.0 - buffered_iou_matrix(boxes, [d.bbox_xyxy for d in dets], self.config.buffer_scale)
         rows, cols = linear_sum_assignment(cost)
         matches, ut, ud = [], set(range(len(tracks))), set(range(len(dets)))
         for r, c in zip(rows, cols):
@@ -251,17 +282,33 @@ class ShotLocalTracker:
         return [j for j in range(len(dets)) if j not in used]
 
     def update(self, detections: list[Detection], timestamp: float, sample_index: int,
-               compatible: Compatible | None = None) -> list[Track]:
-        """Advance one sampled frame. `compatible(track, det)` may veto a rejoin (e.g. different kit colour)."""
+               compatible: Compatible | None = None, camera: np.ndarray | None = None) -> list[Track]:
+        """Advance one sampled frame.
+
+        `compatible(track, det)` may veto a rejoin (e.g. different kit colour). `camera` is the 2x3 map from the
+        previous picture to this one, or None when it isn't known: tracks then stay where the picture was.
+        """
         cfg = self.config
         for t in self.active:
             t.predict()
+        if camera is not None:
+            for t in self.active + self.recently_closed:
+                t.move_with_camera(camera)
         high = [d for d in detections if d.confidence >= cfg.high_threshold]
         low = [d for d in detections if cfg.low_threshold <= d.confidence < cfg.high_threshold]
 
         matches, unmatched_t, unmatched_hd = self._assign(self.active, high, cfg.match_cost_max)
         for ti, di in matches:
             self.active[ti].update(high[di], timestamp, sample_index)
+        if camera is not None:
+            along, _, _ = self._assign([self.active[i] for i in unmatched_t], [high[i] for i in unmatched_hd],
+                                       cfg.low_match_cost_max, unmoved=True)
+            pairs = [(unmatched_t[a], unmatched_hd[b]) for a, b in along]
+            for ti, di in pairs:
+                self.active[ti].run_with_camera(high[di])
+                self.active[ti].update(high[di], timestamp, sample_index, correct=False)
+            unmatched_t = [i for i in unmatched_t if i not in {t for t, _ in pairs}]
+            unmatched_hd = [i for i in unmatched_hd if i not in {d for _, d in pairs}]
 
         remaining = [self.active[i] for i in unmatched_t]
         m2, unmatched_t2, _ = self._assign(remaining, low, cfg.low_match_cost_max)

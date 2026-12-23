@@ -10,6 +10,10 @@ similarity transform (pan, zoom, small roll) with RANSAC. Chaining these gives
 When too few reliable points remain (fast whip pans, close-ups, heavy blur) the
 frame is marked ``lost`` and the previous estimate is kept; projections from lost
 frames are flagged rather than trusted.
+
+``PictureShift`` is a lighter sibling for the tracker. It only needs to know how
+the picture moved since the last one, to within a few pixels, so it works on a
+half-size copy of the whole picture (stands and boards included).
 """
 
 from __future__ import annotations
@@ -23,6 +27,57 @@ from .shot_detection import pitch_mask
 
 MIN_INLIERS = 12
 _LK = dict(winSize=(21, 21), maxLevel=4, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
+
+
+def _similarity(prev: np.ndarray, cur: np.ndarray, mask: np.ndarray | None, guess: tuple[float, float]) -> np.ndarray | None:
+    """2x3 map prev -> cur from corners followed there and back, or None when too few agree."""
+    pts = cv2.goodFeaturesToTrack(prev, maxCorners=600, qualityLevel=0.01, minDistance=8, mask=mask, blockSize=5)
+    if pts is None or len(pts) < MIN_INLIERS:
+        return None
+    shift = np.array(guess, np.float32)
+    nxt, st, _ = cv2.calcOpticalFlowPyrLK(prev, cur, pts, pts + shift, flags=cv2.OPTFLOW_USE_INITIAL_FLOW, **_LK)
+    back, st2, _ = cv2.calcOpticalFlowPyrLK(cur, prev, nxt, nxt - shift, flags=cv2.OPTFLOW_USE_INITIAL_FLOW, **_LK)
+    good = (st.reshape(-1) == 1) & (st2.reshape(-1) == 1) & (np.linalg.norm(pts - back, axis=2).reshape(-1) < 1.0)
+    if int(good.sum()) < MIN_INLIERS:
+        return None
+    M, inl = cv2.estimateAffinePartial2D(pts[good], nxt[good], method=cv2.RANSAC, ransacReprojThreshold=2.0, maxIters=2000, confidence=0.995)
+    if M is None or inl is None or int(inl.sum()) < MIN_INLIERS:
+        return None
+    return M if 0.8 <= float(np.hypot(M[0, 0], M[1, 0])) <= 1.25 else None
+
+
+class PictureShift:
+    """How the camera moved the picture since the previous one (pan, zoom, small roll), for the tracker."""
+
+    SCALES = (0.5, 0.25)  # the smaller copy is tried when blur or a big jump defeats the first
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self._prev: list[np.ndarray] | None = None
+        self._prev_boxes: list = []
+
+    def update(self, frame: np.ndarray, boxes=()) -> np.ndarray | None:
+        """2x3 map from the previous picture to this one; None on the first picture of a shot or when unsure."""
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        cur = [cv2.resize(gray, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) for s in self.SCALES]
+        prev, prev_boxes = self._prev, self._prev_boxes
+        self._prev, self._prev_boxes = cur, [tuple(b) for b in boxes]
+        if prev is None or prev[0].shape != cur[0].shape:
+            return None
+        small = [im.astype(np.float32) for im in (prev[-1], cur[-1])]
+        (dx, dy), _ = cv2.phaseCorrelate(*small, cv2.createHanningWindow(small[0].shape[::-1], cv2.CV_32F))
+        for s, a, b in zip(self.SCALES, prev, cur):
+            mask = np.full(a.shape, 255, np.uint8)
+            for x1, y1, x2, y2 in prev_boxes:  # players move on their own
+                cv2.rectangle(mask, (int(x1 * s) - 2, int(y1 * s) - 2), (int(x2 * s) + 2, int(y2 * s) + 2), 0, -1)
+            k = s / self.SCALES[-1]
+            M = _similarity(a, b, mask, (dx * k, dy * k))
+            if M is not None:
+                M[:, 2] /= s
+                return M
+        return None
 
 
 def _to3(m: np.ndarray) -> np.ndarray:

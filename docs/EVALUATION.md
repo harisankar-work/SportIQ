@@ -6,7 +6,7 @@
 |---|---|
 | Synthetic clip (OpenCV-rendered, with ground truth) | ✅ Automated: `scripts/evaluate_synthetic.py` → `docs/evaluation_synthetic.json` |
 | Held-out **real** broadcast footage: detection | ✅ First result, small set: 28 frames from 3 matches, precision 0.879, recall 0.897 (`scripts/accuracy_test.py` → `docs/evaluation_real_detection.json`, below) |
-| Held-out real footage: following a person (identity recall) | ⚠️ First result, small set, and weak: 32 people in nine 5-second pieces from 3 matches, identity recall 0.594 (`scripts/tracking_test.py` → `docs/evaluation_real_tracking.json`, below) |
+| Held-out real footage: following a person (identity recall) | ⚠️ Small set, scored twice: 32 people in nine 5-second pieces from 3 matches, identity recall 0.594 with tracker 0.3.0 and 0.735 with 0.4.0 (`scripts/tracking_test.py` → `docs/evaluation_real_tracking.json`, below) |
 | Held-out real footage: full tracking metrics (HOTA/IDF1/MOTA) | ❌ Not yet: needs everyone labelled in every frame (e.g. SoccerNet-Tracking, subject to its terms) |
 | Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
@@ -16,7 +16,7 @@
 | Real footage: shots corrected by the user (Amendment 15) | ⚠️ One before-and-after check on one clip (below); shot typing itself has no labelled evaluation on real footage |
 | Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
-**The MVP release gate "detector and tracker evaluation reports are generated on held-out footage"** now has a first small report for each. The gate asks for reports, not for a score: the tracking result is weak, and both sets are too small to stand for football footage in general. The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
+**The MVP release gate "detector and tracker evaluation reports are generated on held-out footage"** now has a first small report for each. The gate asks for reports, not for a score: the tracking result is still modest, and both sets are too small to stand for football footage in general. The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
 
 ## Held-out detection results (YOLOX-S detector 0.1.0, 23 Dec 2026)
 
@@ -41,7 +41,31 @@ One person marked everyone on the pitch in 30 frames from three matches that wer
 
 This footage must stay held out. A fix for close-ups has to be developed on other clips and only then checked here.
 
-## Held-out tracking results (YOLOX-S 0.1.0, tracker 0.3.0, 23 Dec 2026)
+## Held-out tracking results (YOLOX-S 0.1.0, 23 Dec 2026)
+
+| | Tracker 0.3.0 | Tracker 0.4.0 (allows for camera movement) |
+|---|---|---|
+| **Identity recall** (95% range from redrawing the pieces) | **59%** (45–74%) | **74%** (61–87%) |
+| New Zealand v Canada / Zulia v Portuguesa / Zenit v Chelsea | 73% / 61% / 43% | 90% / 69% / 61% |
+| On any segment | 144 of 155 | 145 of 155 |
+| Changes of segment | 50 | 28 |
+| People never lost or changed | 5 of 32 | 13 of 32 |
+| Segments holding several of the followed people | 6 | 0 |
+
+These are the only two times this set has been scored. Tracker 0.4.0 was designed on the demo clips, frozen, and then scored here once. The idea for it did come from this set's errors (below), so the second score may flatter it a little. A new headline number needs new matches. The two ranges overlap, but both trackers were scored on the same people, and all three matches improved.
+
+It is still not enough to treat a segment as one player: 19 of 32 people were lost or changed at some check within five seconds.
+
+### How the fix was checked during development
+
+On the three demo clips only. There are no labels there, so this is a development check, not an accuracy claim.
+
+- *Which joins keep the shirt colour.* Where the two trackers joined boxes differently, the share of joins between clearly different shirts was 49% for 0.3.0 and 12% for 0.4.0 on NK Nafta v Rákóczi, 34% and 15% on Real Madrid v Juventus, and 29% and 11% on the World Cup clip (which hardly pans: 34 such joins in all). 0.4.0 also made more joins.
+- *Segments.* Median length went from 3.0 to 5.0 s, 3.4 to 3.7 s and 6.2 to 6.8 s, with fewer sudden shirt changes inside segments on all three.
+- *Against 25 pictures a second.* On the fast-panning parts of the Nafta clip, segments were compared with tracking at 25 pictures a second, where nobody moves far between pictures: changes fell from 245 to 76. The same check was dropped for Real Madrid v Juventus, because that video repeats pictures and then jumps, so the reference itself was wrong in places.
+- *Tried and left out.* Stopping the motion model on repeated pictures helped some measures and hurt others.
+
+### First result (tracker 0.3.0)
 
 One person followed people drawn by lot through nine 5-second pieces of the same three matches, one click a second. 36 people were drawn. Two were skipped, and two left the picture before the first check and could not be scored.
 
@@ -58,7 +82,7 @@ One person followed people drawn by lot through nine 5-second pieces of the same
 
 **What the errors were**, looked at after scoring. This explains the score and is not a second score:
 
-- *Fast camera movement goes with most of the changes.* The table takes each second in which a person was on a segment at both ends, and sorts it by the largest sideways shift between two pictures (a rough estimate from the whole picture, 1280 px wide). The tracker predicts where a player will be from their recent movement in the picture. It does not take the camera's movement into account.
+- *Fast camera movement goes with most of the changes.* The table takes each second in which a person was on a segment at both ends, and sorts it by the largest sideways shift between two pictures (a rough estimate from the whole picture, 1280 px wide). The tracker predicts where a player will be from their recent movement in the picture. It did not take the camera's movement into account (0.4.0 does).
 
 | Largest shift between two pictures | Seconds | Segment changed |
 |---|---|---|
@@ -71,7 +95,7 @@ One person followed people drawn by lot through nine 5-second pieces of the same
 
 **Clicks corrected before scoring.** The marker said the job was hard and that there might be mistakes, so all clicks were checked on the pictures alone, before SportIQ had been run on these pieces. Three people were sent back: one whose last click was on nobody, one where the first click was on a team-mate, and one whose starting dot sat between two players. The marker redid those, and one more by accident. Nothing was changed after scoring. A few clicks on very blurred pictures could not be confirmed.
 
-This footage must stay held out. A tracker fix has to be developed on other clips and only then checked here.
+This footage must stay held out. Any further tracker fix has to be developed on other clips and only then checked here, once.
 
 ## How the held-out detection test works
 
@@ -103,9 +127,9 @@ At each check, the person is on the track segment whose box holds the click. The
 
 What it does not measure: tracks on nobody or on people who weren't drawn (so it is not HOTA, IDF1 or MOTA), changes that happen and undo themselves between two checks, and longer shots. Each piece is analysed alone, so kit grouping has less to go on than in a full clip. The start point is the click from the detection test, and a few of those lie just beside the player.
 
-A dry run on the synthetic clip, with the generator's own ground truth as the clicks and the blob detector, gave an identity recall of 0.983 (236 of 240 checks, 40 people, 4 changes). The full synthetic evaluation gives an IDF1 of 0.969 for the same tracker. That checks the tool, not SportIQ.
+A dry run on the synthetic clip, with the generator's own ground truth as the clicks and the blob detector, gave an identity recall of 0.983 (236 of 240 checks, 40 people, 4 changes). The full synthetic evaluation gives an IDF1 of 0.969 for the same tracker (0.3.0). That checks the tool, not SportIQ.
 
-## Synthetic clip results (pipeline 0.1.0, blob detector 0.4.0, tracker 0.3.0, number reader 0.2.0, 23 Dec 2026)
+## Synthetic clip results (pipeline 0.1.0, blob detector 0.4.0, tracker 0.4.0, number reader 0.2.0, 23 Dec 2026)
 
 These reference numbers use the classical blob detector. The default detector on real footage is now YOLOX-S when its weights are installed (Amendment 11); its synthetic run is a wiring check only and is reported after the table.
 
@@ -114,7 +138,7 @@ Clip (generator v2.0): 40 s, 1280×720, 25 fps, 7 shots. A regulation pitch is r
 | Area | Metric | Value |
 |---|---|---|
 | Detection (IoU ≥ 0.5) | Precision / Recall / F1 | 0.984 / 0.973 / 0.979 (0.986 / 0.977 / 0.982 with detector 0.1.0) |
-| Tracking | MOTA / IDF1 | 0.954 / 0.969 (detector 0.1.0: 0.960 / 0.964 with rejoining, 0.955 / 0.938 without) |
+| Tracking | MOTA / IDF1 | 0.954 / 0.972 (tracker 0.3.0: 0.954 / 0.969; detector 0.1.0: 0.960 / 0.964 with rejoining, 0.955 / 0.938 without) |
 | | ID switches · predicted tracks for 60 GT identities | 9 · 81 (detector 0.1.0: 10 · 82 with rejoining, 22 · 94 without) |
 | | Mostly tracked / mostly lost | 58 / 0 |
 | Shot boundaries (±0.5 s) | Precision / Recall / F1 (6 cuts) | 1.0 / 1.0 / 1.0 |
@@ -123,7 +147,7 @@ Clip (generator v2.0): 40 s, 1280×720, 25 fps, 7 shots. A regulation pitch is r
 | | False reads on players too small to read · correct cross-shot links | 0 · 4 of 4 |
 | Pitch projection | Median / 90th percentile / max error of projected footpoints | 0.26 m / 1.58 m / 1.72 m (2,593 observations, 4 calibrated shots, 0 lost camera frames) |
 | Coverage | Usable footage | 82.5% (cutaways excluded) |
-| Runtime | Wall time · per source minute | 74.9 s · 112 s/min, measured with the laptop on battery power. Earlier runs on this machine took 34–104 s. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
+| Runtime | Wall time · per source minute | 69.4 s · 104 s/min, measured while the tests were running. Earlier runs on this machine took 34–104 s. Tracker 0.4.0 adds under 0.03 s a picture to measure the camera's movement. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
 
 **YOLOX-S on the synthetic clip** (`evaluate_synthetic.py --detector yolox` → `docs/evaluation_synthetic_yolox.json`): precision / recall / F1 0.996 / 0.704 / 0.825, MOTA / IDF1 0.696 / 0.800, 14 ID switches, 31 of 60 identities mostly tracked and 16 mostly lost, no shirt numbers. The players here are flat drawn shapes; YOLOX, trained on photographs, finds most of them in the wide shots but none of the larger figures in the medium shots, which is also where every readable number is. This says nothing about real footage in either direction; it shows that the decoder, the pitch filter and the rest of the pipeline run end to end. Runtime 134.7 s against 74.9 s with the blob detector, both including the overlay video.
 

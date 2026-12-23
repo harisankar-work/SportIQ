@@ -1,11 +1,11 @@
 {
   "what": "How well people drawn by lot stay on one track segment for 5 seconds, on real footage SportIQ was not developed on",
-  "generated_at": "2026-12-23T15:03:51+00:00",
+  "generated_at": "2026-12-23T15:33:36+00:00",
   "analysis": {
     "model_name": "opencv-dnn-yolox-s",
     "model_version": "0.1.0",
     "detector_confidence": 0.35,
-    "tracker": "sportiq-bytetrack-style 0.3.0 (shot-local, cv2.KalmanFilter + Hungarian, rejoin within shot, split at kit-colour changes)",
+    "tracker": "sportiq-bytetrack-style 0.4.0 (shot-local, cv2.KalmanFilter + Hungarian, allows for camera movement, rejoin within shot, split at kit-colour changes)",
     "analysis_width": 1280,
     "sample_fps": 5.0
   },
@@ -16,24 +16,24 @@
     "not_measured": "tracks on nobody, so no HOTA, IDF1 or MOTA; changes between checks; pieces with a camera cut",
     "range_95": "pieces drawn again at random 2,000 times; pieces of one match are alike, so the real spread is wider"
   },
-  "clicks_in_several_boxes": 3,
+  "clicks_in_several_boxes": 4,
   "overall": {
     "pieces": 9,
     "people": 32,
     "seen_too_briefly": 2,
     "checks": 155,
-    "on_a_track": 144,
-    "on_their_main_track": 92,
-    "track_changes": 50,
-    "never_lost_or_changed": 5,
+    "on_a_track": 145,
+    "on_their_main_track": 114,
+    "track_changes": 28,
+    "never_lost_or_changed": 13,
     "never_on_a_track": 0,
-    "tracks_holding_several_people": 6,
-    "found_share": 0.929,
-    "identity_recall": 0.5935,
-    "never_lost_share": 0.1562,
+    "tracks_holding_several_people": 0,
+    "found_share": 0.9355,
+    "identity_recall": 0.7355,
+    "never_lost_share": 0.4062,
     "identity_recall_range_95": [
-      0.4539,
-      0.7388
+      0.6093,
+      0.8742
     ]
   },
   "clips": [
@@ -48,17 +48,17 @@
       "seen_too_briefly": 0,
       "checks": 52,
       "on_a_track": 51,
-      "on_their_main_track": 38,
-      "track_changes": 12,
-      "never_lost_or_changed": 2,
+      "on_their_main_track": 47,
+      "track_changes": 2,
+      "never_lost_or_changed": 9,
       "never_on_a_track": 0,
       "tracks_holding_several_people": 0,
       "found_share": 0.9808,
-      "identity_recall": 0.7308,
-      "never_lost_share": 0.1667,
+      "identity_recall": 0.9038,
+      "never_lost_share": 0.75,
       "identity_recall_range_95": [
-        0.5833,
-        0.8261
+        0.7647,
+        1.0
       ]
     },
     {
@@ -72,17 +72,17 @@
       "seen_too_briefly": 2,
       "checks": 54,
       "on_a_track": 51,
-      "on_their_main_track": 33,
-      "track_changes": 18,
-      "never_lost_or_changed": 2,
+      "on_their_main_track": 37,
+      "track_changes": 12,
+      "never_lost_or_changed": 1,
       "never_on_a_track": 0,
-      "tracks_holding_several_people": 4,
+      "tracks_holding_several_people": 0,
       "found_share": 0.9444,
-      "identity_recall": 0.6111,
-      "never_lost_share": 0.2222,
+      "identity_recall": 0.6852,
+      "never_lost_share": 0.1111,
       "identity_recall_range_95": [
-        0.375,
-        1.0
+        0.5833,
+        0.9167
       ]
     },
     {
@@ -95,18 +95,18 @@
       "people": 11,
       "seen_too_briefly": 0,
       "checks": 49,
-      "on_a_track": 42,
-      "on_their_main_track": 21,
-      "track_changes": 20,
-      "never_lost_or_changed": 1,
+      "on_a_track": 43,
+      "on_their_main_track": 30,
+      "track_changes": 14,
+      "never_lost_or_changed": 3,
       "never_on_a_track": 0,
-      "tracks_holding_several_people": 2,
-      "found_share": 0.8571,
-      "identity_recall": 0.4286,
-      "never_lost_share": 0.0909,
+      "tracks_holding_several_people": 0,
+      "found_share": 0.8776,
+      "identity_recall": 0.6122,
+      "never_lost_share": 0.2727,
       "identity_recall_range_95": [
-        0.2353,
-        0.6154
+        0.4706,
+        1.0
       ]
     }
   ]
