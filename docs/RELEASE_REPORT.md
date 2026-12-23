@@ -140,4 +140,4 @@ One run each, so expect some variation.
 - **Browsers other than Chromium, and real phones.** Phone widths were emulated.
 - **Automated browser tests.** There are none.
 - **Several people using it at once, and clips near the 20-minute limit.**
-- **Pitch calibration on real footage.** It is tested on synthetic footage only.
+- **Pitch calibration on real footage.** It is tested on synthetic footage only. (Checked on one real clip later the same day: [EVALUATION.md](EVALUATION.md), "Pitch map on real footage".)

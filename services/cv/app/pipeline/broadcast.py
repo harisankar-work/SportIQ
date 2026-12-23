@@ -31,7 +31,7 @@ from .annotation import AnnotatedVideoWriter
 from .pitch_calibration import PITCH_LENGTH_M as PL, PITCH_WIDTH_M as PW
 from .sampling import sample_frames
 
-RENDER_VERSION = "1.0.0"
+RENDER_VERSION = "1.0.1"
 MAX_GAP_S = 0.9  # do not interpolate a track across longer gaps
 TRAIL_S = 2.0
 TITLE_S = 2.2
@@ -520,7 +520,7 @@ class BroadcastRenderer:
         cv2.addWeighted(dark, 0.75, panel, 0.25, 0, panel)
         out[y0:y0 + mm.h, x0:x0 + mm.w] = board
         cv2.rectangle(out, (x0 - 1, y0 - 1), (x0 + mm.w, y0 + mm.h), (90, 90, 90), 1)
-        cv2.putText(out, "LIVE MAP  zones: nearest visible player", (x0 + 2, y0 + mm.h + 15), FONT, 0.36, (205, 205, 205), 1, cv2.LINE_AA)
+        cv2.putText(out, "PITCH MAP  zones: nearest visible player", (x0 + 2, y0 + mm.h + 15), FONT, 0.36, (205, 205, 205), 1, cv2.LINE_AA)
 
     # -- title card
     def title_card(self, frame: np.ndarray, t: float, stats: list[str], subtitle: str) -> np.ndarray:

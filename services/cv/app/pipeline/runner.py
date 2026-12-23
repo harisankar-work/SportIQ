@@ -212,6 +212,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     features: dict[str, list[np.ndarray]] = defaultdict(list)  # spread-out samples used for kit grouping
     colour_stride: dict[str, int] = defaultdict(lambda: 2)
     colours: dict[str, list[tuple[int, np.ndarray | None]]] = defaultdict(list)  # every frame, for kit changes
+    shirts: dict[str, list[tuple[int, np.ndarray | None]]] = defaultdict(list)  # every frame, to spot officials
     number_reads: dict[str, list[tuple[int, JN.NumberRead]]] = defaultdict(list)  # (observation index, read)
     digit_classifier = JN.get_classifier() if enable_numbers else None
     trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=15))
@@ -285,6 +286,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             if enable_team:
                 feat = torso_feature(f.image, ob.bbox_xyxy)
                 colours[t.track_id].append((len(t.observations) - 1, feat))
+                shirts[t.track_id].append((len(t.observations) - 1, TC.shirt_core(f.image, ob.bbox_xyxy)))
                 due, colour_stride[t.track_id] = sample_colour_now(
                     len(t.observations), features[t.track_id], colour_stride[t.track_id])
                 if due and feat is not None:
@@ -338,6 +340,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
                 for pid, part in zip(piece_ids, KC.split_samples(colours.pop(tid), cuts)):
                     colours[pid] = part
                     features[pid] = _grouping_samples(part)
+                for pid, part in zip(piece_ids, KC.split_samples(shirts.pop(tid, []), cuts)):
+                    shirts[pid] = part
                 for pid, part in zip(piece_ids, KC.split_samples(number_reads.pop(tid, []), cuts)):
                     number_reads[pid] = part
             if kit_picks and kit_splits:  # a picked segment may have been cut: measure only the picked piece
@@ -419,6 +423,10 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     if enable_team:
         team = _group_kits(stable, features, quality_by_shot, sample_fps,
                            kit_samples)
+        if kit_samples is None:  # picked kits are the user's decision
+            TC.set_aside_odd_shirts(
+                team, {t.track_id: [c for _, c in shirts.get(t.track_id, []) if c is not None] for t in stable},
+                {t.track_id: float(len(t.observations)) for t in stable})
     else:
         team = None
 
@@ -597,6 +605,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "per_shot": None if team is None or team.method != "per_shot" else team.shots,
             "crowded_shots": None if team is None else team.crowded_shots,
             "third_colour": None if team is None or not team.third_colour else team.third_colour,
+            "odd_shirts": None if team is None or not team.odd_shirts else team.odd_shirts,
             "user_kits": None if team is None or kit_samples is None else {
                 k: {"picked": sum(1 for p in kit_picks if p["kit"] == k), "measured": len(kit_samples[k])}
                 for k in ("team_a", "team_b")},
@@ -640,6 +649,10 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "Kit groups were set from players picked by the user, not found automatically: each track segment joined "
             "the picked kit its shirt colour is clearly closest to. Officials and staff dressed like a kit can still "
             "join it.")
+    if team is not None and team.odd_shirts:
+        limitations.append(
+            f"{sum(team.odd_shirts.values())} track segment(s) were left out of the kit groups because their shirt does not "
+            "look like the rest of that kit. They are usually officials or staff, but a player can be left out too.")
     if team is not None and team.third_colour:
         limitations.append(team.reason)
     if team is not None and team.crowded_shots:

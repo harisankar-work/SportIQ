@@ -531,6 +531,51 @@ def test_team_with_a_goalkeeper_in_a_third_colour_is_not_a_crowd():
     assert calm.status == "resolved" and calm.third_colour == {}
 
 
+def _grouped(kit, colours):
+    """A resolved grouping that put every given shirt colour in ``kit``, with its shirts and time on screen."""
+    from app.pipeline.team_clustering import TeamResult
+    shirts = {tid: [np.array(lab, np.float32)] * 4 for tid, lab in colours.items()}
+    return TeamResult("resolved", "", {tid: (kit, 0.8) for tid in colours}), shirts
+
+
+def test_official_in_black_is_left_out_of_a_maroon_kit():
+    # shirt_core colours as on the World Cup clip (8-bit Lab): maroon players and the referee in black.
+    from app.pipeline.team_clustering import set_aside_odd_shirts
+    players = {f"m{i}": (105 + 12 * (i % 5), 128 + 4 * (i % 5), 160 + 3 * (i % 4)) for i in range(11)}
+    team, shirts = _grouped("team_a", players | {"ref": (66, 106, 157)})
+    set_aside_odd_shirts(team, shirts, {t: 40.0 for t in shirts})
+    assert team.assignments["ref"][0] == "unresolved" and team.odd_shirts == {"team_a": 1}
+    assert all(team.assignments[t][0] == "team_a" for t in players)
+
+
+def test_odd_shirts_leave_a_varied_kit_and_unresolved_groups_alone():
+    from app.pipeline.team_clustering import set_aside_odd_shirts
+    # Half the team in shade: too many to be officials, so nobody is taken out.
+    sun_and_shade = {f"p{i}": (230, 128, 128) if i < 6 else (120, 128, 128) for i in range(11)}
+    team, shirts = _grouped("team_b", sun_and_shade)
+    set_aside_odd_shirts(team, shirts, {t: 40.0 for t in shirts})
+    assert team.odd_shirts == {} and all(g == "team_b" for g, _ in team.assignments.values())
+    # Too few segments to say what the kit looks like.
+    team, shirts = _grouped("team_a", {"a": (200, 128, 128), "b": (200, 128, 128), "c": (60, 128, 128)})
+    set_aside_odd_shirts(team, shirts, {})
+    assert team.odd_shirts == {} and team.assignments["c"][0] == "team_a"
+    team.status = "unresolved"
+    set_aside_odd_shirts(team, shirts, {})
+    assert team.odd_shirts == {}
+
+
+def test_shirt_core_sees_through_grass_mixed_into_a_small_shirt():
+    # A black and a maroon shirt, small and blurred into the grass: the torso median drifts to green, the core does not.
+    from app.pipeline.team_clustering import LAB_WEIGHTS, shirt_core
+    def seen(bgr):
+        img = np.full((120, 120, 3), (40, 150, 60), np.uint8)
+        cv2.rectangle(img, (54, 44), (64, 76), bgr, -1)
+        return shirt_core(cv2.GaussianBlur(img, (9, 9), 0), (52, 40, 66, 80))
+    black, maroon = seen((25, 25, 25)), seen((40, 30, 130))
+    assert np.linalg.norm((black - maroon) * LAB_WEIGHTS) > 30
+    assert shirt_core(np.full((60, 60, 3), 128, np.uint8), (20, 10, 34, 50)) is None  # no grass to compare with
+
+
 def _kits_with_officials():
     # White and yellow kits (colours measured on the Real Madrid-Juventus clip) and a varied group of officials
     # and staff between them that blurs both kits: two groups are not clearly separable.

@@ -93,7 +93,7 @@ Tested on short clips from three matches it was not developed on, marked by hand
 - **Finding people** (28 pictures): 90% of the people were found, and 88% of the boxes were on a real person.
 - **Following people:** the person had a box at 94% of checks and kept the same track number at 74%.
 
-It loses people in crowded penalty areas, behind other players and in close-ups, and officials whose shirts look like a kit can join that team. Details: [docs/EVALUATION.md](docs/EVALUATION.md).
+It loses people in crowded penalty areas, behind other players and in close-ups, and officials whose shirts are close to a kit can join that team. Details: [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ## What it does
 
