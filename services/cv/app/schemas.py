@@ -45,7 +45,7 @@ class TimedPitchPoints(PitchPoints):
 class AnalysisConfig(BaseModel):
     sample_fps: float = Field(5.0, ge=0.5, le=15.0)
     detector_confidence: float = Field(0.35, ge=0.05, le=0.95)
-    detector: Literal["pitch_blob", "hog", "onnx"] | None = None
+    detector: Literal["yolox", "pitch_blob", "hog", "onnx"] | None = None
     enable_team_clustering: bool = True
     enable_jersey_numbers: bool = True
     enable_track_rejoin: bool = True  # rejoin lost tracks within a shot (Amendment 8); off only for comparisons

@@ -13,7 +13,7 @@
 | Media validation | Container signature sniffing, ffprobe (if installed) or OpenCV probe, size/duration/dimension limits | `VideoCapture` |
 | Frame sampling | Configurable FPS (default 5), presentation timestamps preserved | `VideoCapture.grab/retrieve`, `resize` |
 | Shot-boundary detection | HSV histogram Bhattacharyya distance + adaptive threshold + min-shot debounce; shots typed by pitch-green ratio | `calcHist`, `compareHist`, `inRange` |
-| Player detection | Default: classical pitch-segmentation blob detector. Alternatives: OpenCV HOG people detector, or any YOLO-format ONNX model via `cv2.dnn` | morphology, `connectedComponentsWithStats`, `HOGDescriptor`, `dnn`, `NMSBoxes` |
+| Player detection | Default: YOLOX-S person detector (Apache-2.0, OpenCV model zoo) on the pitch area, run with OpenCV's DNN module, when its weights are installed (`scripts/fetch_models.py`); otherwise the classical pitch-segmentation blob detector. Alternatives: OpenCV HOG people detector, or any YOLO-format ONNX model via `cv2.dnn` | `dnn.readNetFromONNX`, morphology, `connectedComponentsWithStats`, `HOGDescriptor`, `NMSBoxes` |
 | Tracking | ByteTrack-style two-stage association, reset at every cut; IDs are shot-local | `KalmanFilter` (+ SciPy Hungarian) |
 | Kit-colour groups | Torso Lab colour, k-means with separation check; abstains when unclear | `cvtColor` (Lab/HSV), `kmeans` |
 | Shirt numbers (experimental) | Kit-contrast mask, digit components, HOG + k-nearest-neighbours, multi-frame vote; abstains when too small | `threshold` (Otsu), `connectedComponentsWithStats`, `HOGDescriptor`, `ml.KNearest` |
@@ -85,6 +85,14 @@ python3.12 -m venv .venv
 cd apps/web && npm install && npm run dev
 ```
 
+For the better player detector, fetch its weights once (35.9 MB from OpenCV's model zoo, SHA-256 checked, saved in git-ignored `data/models/`):
+
+```bash
+services/cv/.venv/Scripts/python scripts/fetch_models.py      # Windows path; use .venv/bin/python on macOS/Linux
+```
+
+With the weights in place the API uses YOLOX automatically (`SPORTIQ_DETECTOR=auto`); without them it falls back to the classical detector and says so in each result. `/health` shows which detector is active.
+
 Open http://localhost:3000 and click **Run the demo analysis**. The API health check is at http://localhost:8000/health.
 
 By default the analysis worker runs as a thread inside the API process (`SPORTIQ_EMBEDDED_WORKER=true`). For a separate worker process, set it to `false` and run `python -m app.worker` from `services/cv`. Configuration lives in [.env.example](.env.example). The worker also deletes old uploads and results according to the retention settings (see [docs/PRIVACY_AND_RIGHTS.md](docs/PRIVACY_AND_RIGHTS.md)).
@@ -102,7 +110,8 @@ cd apps/web && npm test && npm run typecheck && npm run lint && npm run build
 
 # End-to-end demo from the command line, and the synthetic evaluation report
 services/cv/.venv/Scripts/python scripts/run_demo.py
-services/cv/.venv/Scripts/python scripts/evaluate_synthetic.py
+services/cv/.venv/Scripts/python scripts/evaluate_synthetic.py                    # reference numbers, classical detector
+services/cv/.venv/Scripts/python scripts/evaluate_synthetic.py --detector yolox    # wiring check only: YOLOX does not see drawn players
 ```
 
 Current results are in [docs/EVALUATION.md](docs/EVALUATION.md). They come from a **synthetic** clip and are not real-world accuracy claims.

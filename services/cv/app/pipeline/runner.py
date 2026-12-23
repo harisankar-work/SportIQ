@@ -125,7 +125,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     duration = info.duration_seconds
     check_cancel()
 
-    detector = build_detector(detector_kind, settings.onnx_model_path)
+    detector = build_detector(detector_kind, settings.onnx_model_path, settings.yolox_model_path, settings.yolox_scale)
     segmenter = ShotSegmenter(sample_interval=1.0 / sample_fps)
     tracker = ShotLocalTracker(
         TrackerConfig(
@@ -528,7 +528,14 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         if too_small:
             limitations.append(f"{too_small} stable track(s) were too small on screen for their shirt number to be read.")
     if detector_kind == "pitch_blob":
-        limitations.append("The default detector is a classical colour-segmentation method; players merging in crowds may be counted as one box.")
+        limitations.append("The detector is a classical colour-segmentation method; players merging in crowds may be counted as one box.")
+        if settings.detector_fallback and "detector" not in cfg:
+            limitations.append(settings.detector_fallback)
+    if detector_kind == "yolox":
+        limitations.append(
+            "The detector is YOLOX-S, trained on everyday photos (COCO), not on football: small or blurred distant players, "
+            "and players in front of a busy background, can be missed. Everyone on the grass is boxed (officials, stewards, bench "
+            "staff, ceremony volunteers), and people dressed close to a kit colour can join that kit group.")
 
     status = "completed" if (cov["coverage_ratio"] or 0) >= 0.8 and not unusable and (team is None or team.status == "resolved") else "completed_with_limitations"
     results = {
@@ -552,6 +559,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "detector_confidence": conf_threshold,
             "model_name": detector.name,
             "model_version": detector.version,
+            "model_weights": getattr(detector, "model_file", None),
             "tracker": "sportiq-bytetrack-style 0.3.0 (shot-local, cv2.KalmanFilter + Hungarian, rejoin within shot, "
                        "split at kit-colour changes)",
             "track_rejoin": enable_rejoin,
