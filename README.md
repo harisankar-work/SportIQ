@@ -4,7 +4,96 @@
 
 - **YouTube links are for manual tagging only.** SportIQ plays them in YouTube's official embedded player and lets you tag goals, shots, cards and key moments as you watch. It never downloads, scrapes, captures or automatically analyses them ([why](docs/PRIVACY_AND_RIGHTS.md)).
 - **Computer-vision analysis runs on video files you upload**, provided you have the right to process them.
-- **Open source, CPU-only:** every CV step runs on OpenCV, with no GPU and no proprietary model weights required.
+- **Open source (MIT), CPU-only:** every CV step runs on OpenCV, with no GPU and no proprietary model weights required.
+- **Not live:** a clip is analysed first and watched afterwards. On a 14-core laptop a 2-minute clip took about 8 minutes.
+
+**Contents:** [Try it yourself](#try-it-yourself) · [Make the tracking video](#make-the-tracking-video) · [How well it works](#how-well-it-works) · [What it does](#what-it-does) · [Codespaces](#run-it-in-github-codespaces-free-nothing-runs-on-your-computer) · [Tests](#tests-and-evaluation) · [API](#api-v1)
+
+## Try it yourself
+
+You need [Git](https://git-scm.com/downloads), [Python 3.11 or 3.12](https://www.python.org/downloads/) and [Node.js 22.18 or newer](https://nodejs.org/). No GPU, account or API key. Prefer not to install anything? Use [GitHub Codespaces](#run-it-in-github-codespaces-free-nothing-runs-on-your-computer).
+
+**1. Get the code and install the analysis service** (from the folder you want it in)
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/harisankar-work/SportIQ.git
+cd SportIQ
+py -3.12 -m venv services\cv\.venv
+services\cv\.venv\Scripts\python -m pip install -r services\cv\requirements.txt
+```
+
+macOS / Linux:
+
+```bash
+git clone https://github.com/harisankar-work/SportIQ.git
+cd SportIQ
+python3.12 -m venv services/cv/.venv
+services/cv/.venv/bin/python -m pip install -r services/cv/requirements.txt
+```
+
+In every command below, macOS and Linux use `services/cv/.venv/bin/python` in place of `services\cv\.venv\Scripts\python`, and `/` in place of `\`.
+
+**2. Get the player detector** (35.9 MB, once). Without it SportIQ uses a simpler, weaker detector.
+
+```powershell
+services\cv\.venv\Scripts\python scripts\fetch_models.py
+```
+
+**3. Start the analysis service** and leave it running
+
+```powershell
+services\cv\.venv\Scripts\python -m uvicorn app.main:app --app-dir services\cv --port 8000
+```
+
+**4. Start the web app** in a second terminal, from the `SportIQ` folder
+
+```powershell
+cd apps\web
+npm install
+npm run dev
+```
+
+**5. Open http://localhost:3000.** Click **Run the demo analysis** for a quick check with a drawn clip, or upload a football clip you have the right to use. A wide view of the pitch at 720p or better, without many cuts, works best.
+
+**If something goes wrong**
+
+- *The page says it can't reach the analysis service:* the terminal from step 3 must still be running. http://localhost:8000/health should answer.
+- *`/health` shows `pitch_blob` as the detector:* step 2 did not finish. Run it again and restart step 3.
+- *`py` or `python3.12` is not found:* install Python 3.12 and open a new terminal.
+- *PowerShell won't run `npm`:* type `npm.cmd` instead.
+
+## Make the tracking video
+
+This makes the 30-second demo: real footage with a box on every person SportIQ is following. Do the steps above first, and keep both terminals running.
+
+```powershell
+# downloads about 200 MB of freely licensed clips, then starts analysing them (about 10 minutes on a 14-core laptop, longer on smaller ones)
+services\cv\.venv\Scripts\python scripts\fetch_demo_clips.py --only nafta_rakoczi --only wc22_valencia --no-broadcast --analyse http://localhost:8000
+
+# when both have finished (watch them at http://localhost:3000), about half a minute
+services\cv\.venv\Scripts\python scripts\render_tracking_video.py --demo
+```
+
+The video is saved as `data/demo_video/sportiq_tracking.mp4`. For your own analysis, use its ID from the page address, with the seconds you want:
+
+```powershell
+services\cv\.venv\Scripts\python scripts\render_tracking_video.py an_YOURID:5-25 --credit "Filmed by me"
+```
+
+What the boxes mean: the colour is the kit group, grey means SportIQ isn't sure, and T12 is the twelfth track in that shot, not a shirt number. If someone is lost and found again they can get a new number.
+
+**Credits.** The demo video uses [NK Nafta 1903 – Kaposvári Rákóczi 3–2](https://commons.wikimedia.org/wiki/File:NK_Nafta_1903_-_Kaposv%C3%A1ri_R%C3%A1k%C3%B3czi_3-2.webm) by NK Nafta 1903 ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)) and [Enner Valencia's goal against Qatar](https://commons.wikimedia.org/wiki/File:2022_FIFA_World_Cup%27s_first_goal_by_Enner_Valencia_of_Ecuador_against_Qatar.webm) by Mehdi Mortazavian / Mehr News Agency ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Both were shortened and had boxes added. Keep these credits if you share the video.
+
+## How well it works
+
+Tested on short clips from three matches it was not developed on, marked by hand. The test is small, so treat these as a first indication:
+
+- **Finding people** (28 pictures): 90% of the people were found, and 88% of the boxes were on a real person.
+- **Following people:** the person had a box at 94% of checks and kept the same track number at 74%.
+
+It loses people in crowded penalty areas, behind other players and in close-ups, and officials whose shirts look like a kit can join that team. Details: [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ## What it does
 
@@ -58,52 +147,17 @@ services/cv/         FastAPI + OpenCV pipeline, SQLite job store, background wor
                      broadcast, metrics, annotation, runner
   app/demo/          synthetic, rights-free demo clip generator (with ground truth)
   tests/             pytest unit + integration tests
-scripts/             evaluate_synthetic.py, accuracy_test.py, tracking_test.py, run_demo.py
+scripts/             evaluate_synthetic.py, accuracy_test.py, tracking_test.py, run_demo.py,
+                     fetch_models.py, fetch_demo_clips.py, render_tracking_video.py
 docs/                product spec, model card, evaluation, data sources, privacy & rights
 data/                samples/ and annotations/ (rights-cleared material only)
 ```
 
-## Run it locally
+## Running it: more detail
 
-Requirements: **Python 3.11–3.12** and **Node.js ≥ 22.18**. FFmpeg is optional (used for `ffprobe` when present).
-
-### Windows (PowerShell)
-
-```powershell
-cd services\cv
-py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m uvicorn app.main:app --port 8000
-```
-
-In a second terminal:
-
-```powershell
-cd apps\web
-npm install
-npm run dev
-```
-
-### macOS / Linux
-
-```bash
-cd services/cv
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m uvicorn app.main:app --port 8000
-# second terminal
-cd apps/web && npm install && npm run dev
-```
-
-For the better player detector, fetch its weights once (35.9 MB from OpenCV's model zoo, SHA-256 checked, saved in git-ignored `data/models/`):
-
-```bash
-services/cv/.venv/Scripts/python scripts/fetch_models.py      # Windows path; use .venv/bin/python on macOS/Linux
-```
+The short version is in [Try it yourself](#try-it-yourself). FFmpeg is optional (used for `ffprobe` when present).
 
 With the weights in place the API uses YOLOX automatically (`SPORTIQ_DETECTOR=auto`); without them it falls back to the classical detector and says so in each result. `/health` shows which detector is active.
-
-Open http://localhost:3000 and click **Run the demo analysis**. The API health check is at http://localhost:8000/health.
 
 By default the analysis worker runs as a thread inside the API process (`SPORTIQ_EMBEDDED_WORKER=true`). For a separate worker process, set it to `false` and run `python -m app.worker` from `services/cv`. Configuration lives in [.env.example](.env.example). The worker also deletes old uploads and results according to the retention settings (see [docs/PRIVACY_AND_RIGHTS.md](docs/PRIVACY_AND_RIGHTS.md)).
 
@@ -180,3 +234,7 @@ Every file is checked against the SHA-1 that Commons publishes. The re-encoded v
 ## Status
 
 MVP vertical slice per [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md): phases 1–5 are implemented, including the calibration UI and the broadcast view (spec Amendment 3). Finding people and following them both have a first small test on held-out **real** footage. Following is the weak part: SportIQ found the person at 94% of checks and kept them on one track segment at 74% (59% before the tracker allowed for camera movement). The Phase 6 release check is done: what works, what doesn't and what was not tested is in [docs/RELEASE_REPORT.md](docs/RELEASE_REPORT.md). Still open: trying the setup on a second machine and with Docker. See also [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
+
+## Licence
+
+SportIQ's code is under the [MIT licence](LICENSE): you may use, change and share it, also commercially, if you keep the copyright notice. The licence does not cover what SportIQ fetches or works with, which keeps its own terms: the YOLOX weights (Apache-2.0), the demo clips (CC BY and CC BY-SA, credit the authors), StatsBomb open data (no commercial use) and any video you upload. See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
