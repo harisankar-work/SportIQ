@@ -144,3 +144,12 @@ export function playersFromLineup(lineup: { player_name: string; player_nickname
   }
   return out;
 }
+
+/** The squad lists this browser holds for an analysis; empty when there are none or storage is unavailable. */
+export function loadSquads(analysisId: string): Squads {
+  try {
+    return normaliseSquads(JSON.parse(localStorage.getItem(storageKey(analysisId)) ?? "null"));
+  } catch {
+    return emptySquads();
+  }
+}

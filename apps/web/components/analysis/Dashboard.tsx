@@ -7,16 +7,17 @@ import { api, apiUrl, fmtSeconds, type JerseyNumbersValue, type MetricValue, typ
 import { Card, InfoTip, QualityBadge, SectionTitle } from "../ui";
 import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
 import { BroadcastView } from "./BroadcastView";
-import { MarkerBar, MarkerList, MarkerPins } from "./EventMarkers";
+import { MarkerBar, MarkerList } from "./EventMarkers";
 import { KitPicker } from "./KitPicker";
 import { PitchCalibrator } from "./PitchCalibrator";
+import { ShotBar } from "./ShotBar";
 import { ShotReview } from "./ShotReview";
 import { SquadPanel } from "./SquadPanel";
 import { SHOT_TYPE_LABEL, correctionText } from "@/lib/shots";
-import { addMarker, markersKey, newMarkerSet, parseMarkers, removeMarker, MAX_MARKERS, type Marker, type MarkerSet } from "@/lib/markers";
+import { addMarker, loadMarkers, markersKey, removeMarker, MAX_MARKERS, type Marker, type MarkerSet } from "@/lib/markers";
 import { makeId, type EventType } from "@/lib/tags";
 import { peakFromResults } from "@/lib/tracks";
-import { emptySquads, kitLabel, lookupName, normaliseSquads, storageKey as squadKey, type KitKey, type Squads } from "@/lib/squad";
+import { kitLabel, loadSquads, lookupName, storageKey as squadKey, type KitKey, type Squads } from "@/lib/squad";
 
 const EXCLUDED: { key: string; label: string; why: string }[] = [
   { key: "possession_percentage", label: "Possession %", why: "Highlights skip most of the match, so possession can't be estimated." },
@@ -42,14 +43,7 @@ export function Dashboard({ results }: { results: Results }) {
   const teamResolved = team?.status === "resolved";
   const userKits = team?.method === "user_kits" ? (team.user_kits as Record<KitKey, { picked: number; measured: number }> | null) : null;
   // Squad lists live only in this browser (Amendment 7). Dashboard renders client-side after results load.
-  const [squads, setSquadsState] = useState<Squads>(() => {
-    if (typeof window === "undefined") return emptySquads();
-    try {
-      return normaliseSquads(JSON.parse(localStorage.getItem(squadKey(results.analysis_id)) ?? "null"));
-    } catch {
-      return emptySquads();
-    }
-  });
+  const [squads, setSquadsState] = useState<Squads>(() => loadSquads(results.analysis_id));
   const setSquads = useCallback((s: Squads) => {
     setSquadsState(s);
     try {
@@ -58,14 +52,7 @@ export function Dashboard({ results }: { results: Results }) {
   }, [results.analysis_id]);
   // Event markers the user adds (Amendment 16): kept per uploaded video, so a re-run of it keeps them.
   const duration = results.source.duration_seconds;
-  const [markers, setMarkersState] = useState<MarkerSet>(() => {
-    try {
-      const raw = localStorage.getItem(markersKey(results.video_id));
-      const r = raw ? parseMarkers(raw, results.video_id, duration) : null;
-      if (r?.ok) return r.set;
-    } catch {}
-    return newMarkerSet(results.video_id);
-  });
+  const [markers, setMarkersState] = useState<MarkerSet>(() => loadMarkers(results.video_id, duration));
   const [lastMarkerId, setLastMarkerId] = useState<string | null>(null);
   const setMarkers = useCallback((s: MarkerSet) => {
     setMarkersState(s);
@@ -130,6 +117,7 @@ export function Dashboard({ results }: { results: Results }) {
           </p>
         </div>
         <div className="no-print flex flex-wrap gap-2">
+          <Link href={`/compare?b=${encodeURIComponent(results.analysis_id)}`} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-lime">Compare</Link>
           <a href={apiUrl(results.artifacts.results_json_url) ?? "#"} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-lime">Export JSON</a>
           <a href={apiUrl(results.artifacts.observations_csv_url) ?? "#"} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-lime">Export CSV</a>
           <button type="button" onClick={() => window.print()} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-lime">Print / PDF report</button>
@@ -372,34 +360,9 @@ function Stat({ label, value, quality, tip, sub }: { label: string; value: strin
 }
 
 function ShotTimeline({ shots, markers, duration, time, onSeek, peakByShot }: { shots: Shot[]; markers: Marker[]; duration: number; time: number; onSeek: (t: number) => void; peakByShot: Record<string, number> }) {
-  const colour = (q: string) => (q === "good" ? "bg-good/70" : q === "limited" ? "bg-limited/70" : "bg-unavail/40");
   return (
     <div>
-      <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-sm font-semibold">Shot timeline</h3>
-        <span className="flex gap-3 text-[11px] text-muted">
-          <span className="flex items-center gap-1"><span className="h-2 w-3 rounded-sm bg-good/70" />Usable</span>
-          <span className="flex items-center gap-1"><span className="h-2 w-3 rounded-sm bg-limited/70" />Limited</span>
-          <span className="flex items-center gap-1"><span className="h-2 w-3 rounded-sm bg-unavail/40" />Excluded</span>
-        </span>
-      </div>
-      <MarkerPins markers={markers} duration={duration} onSeek={onSeek} />
-      <div className="relative flex h-9 overflow-hidden rounded-lg border border-line">
-        {shots.map((s) => (
-          <button
-            key={s.shot_id}
-            type="button"
-            onClick={() => onSeek(s.start_seconds + 0.01)}
-            style={{ width: `${(s.duration_seconds / duration) * 100}%` }}
-            className={`${colour(s.quality)} border-r border-ink/60 text-[10px] font-medium text-ink last:border-r-0 hover:brightness-110`}
-            aria-label={`${s.shot_id}: ${SHOT_TYPE_LABEL[s.shot_type]}, ${fmtSeconds(s.start_seconds)} to ${fmtSeconds(s.end_seconds)}, ${s.quality}`}
-            title={`${s.shot_id} · ${SHOT_TYPE_LABEL[s.shot_type]}`}
-          >
-            {s.duration_seconds / duration > 0.08 ? s.shot_id.replace("shot_", "#") : ""}
-          </button>
-        ))}
-        <span aria-hidden className="pointer-events-none absolute inset-y-0 w-0.5 bg-lime" style={{ left: `${Math.min(100, (time / duration) * 100)}%` }} />
-      </div>
+      <ShotBar shots={shots} markers={markers} duration={duration} time={time} onSeek={onSeek} />
       <ul className="mt-3 grid gap-2 sm:grid-cols-3">
         {shots.map((s) => (
           <li key={s.shot_id}>

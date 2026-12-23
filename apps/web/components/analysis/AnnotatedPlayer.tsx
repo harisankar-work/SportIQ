@@ -5,6 +5,9 @@ import { apiUrl, type Results } from "@/lib/api";
 
 type Entry = { trackId: string; shotId: string; bbox: [number, number, number, number]; conf: number; team: string | null; number: number | null };
 
+/** Go to a moment. The player pauses there unless `play` is set; a new `n` repeats the same jump. */
+export type Seek = { t: number; n: number; play?: boolean };
+
 const UNRESOLVED = "#e8eef9";
 const HIGHLIGHT = "#c4f141";
 
@@ -23,11 +26,13 @@ export function AnnotatedPlayer({
   seek,
   onTime,
   highlight,
+  startMuted = false,
 }: {
   results: Results;
-  seek: { t: number; n: number } | null;
+  seek: Seek | null;
   onTime: (t: number) => void;
   highlight: string | null;
+  startMuted?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -59,7 +64,8 @@ export function AnnotatedPlayer({
   useEffect(() => {
     if (seek && videoRef.current) {
       videoRef.current.currentTime = seek.t;
-      videoRef.current.pause();
+      if (seek.play) videoRef.current.play().catch(() => {});
+      else videoRef.current.pause();
     }
   }, [seek]);
 
@@ -146,6 +152,7 @@ export function AnnotatedPlayer({
               src={apiUrl(results.artifacts.source_video_url) ?? undefined}
               controls
               playsInline
+              muted={startMuted}
               onError={() => setUseFallback(true)}
               className="aspect-video w-full"
               aria-label="Uploaded video with detection overlay"
@@ -153,7 +160,7 @@ export function AnnotatedPlayer({
             <canvas ref={canvasRef} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" />
           </>
         ) : fallbackSrc ? (
-          <video ref={videoRef} src={fallbackSrc} controls playsInline onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)} className="aspect-video w-full" aria-label="Annotated preview rendered by OpenCV" />
+          <video ref={videoRef} src={fallbackSrc} controls playsInline muted={startMuted} onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)} className="aspect-video w-full" aria-label="Annotated preview rendered by OpenCV" />
         ) : (
           <p className="p-6 text-sm text-muted">The original video is no longer stored and no annotated preview is available.</p>
         )}

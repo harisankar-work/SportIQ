@@ -105,7 +105,7 @@ Do NOT attempt in the first release:
 - Timeline event markers (shot, goal, corner, free kick) only where a validated detector exists; otherwise user-labelled/manual markers (done as manual markers: Amendment 16).
 - CSV export of per-track observations and aggregate metrics.
 - PDF report export.
-- Compare two uploaded clips.
+- Compare two uploaded clips (done: Amendment 17).
 
 ### Later / research features
 
@@ -1345,3 +1345,14 @@ Release 1.1 lists timeline event markers, only where a validated detector exists
 - **Storage.** Markers stay in the browser's local storage and are never sent to the API. They are kept per uploaded video, not per analysis, so re-running with picked kits or corrected shots keeps them. "Delete video" deletes them too. At most 500 per video.
 - **Export and import.** CSV and JSON (`sportiq-markers/1`). Uploading the same clip again gives it a new ID, so markers from another upload can be imported after a warning. A file with a marker past the end of the video is refused.
 - **Related changes.** The YouTube tagger gains "Free kick" (K). When the original upload is gone and the page falls back to the annotated preview, that player now follows timeline clicks too.
+
+## Amendment 17 (23 Dec 2026): comparing two analyses
+
+The last item on the Release 1.1 list. `/compare?a=<analysis>&b=<analysis>` puts two finished analyses side by side. It is reached from "Compare" on an analysis page and "Compare two" on the home page.
+
+- **What is shown.** For each side: the player with the tracking drawn, the shot timeline with the user's event markers, the kit-colour groups and the activity map. Below them is a table of the figures already in the results: clip length, usable footage, shots found and used, most on screen at once, track segments, and segments with a shirt number read. A second table shows how each was analysed (shot corrections, kit picks, frame rate, detector, tracker). Nothing new is measured and nothing is sent to the API.
+- **Two runs of one video.** Only here does the table have a "Change" column (second minus first, from the rounded figures on screen), because the footage is the same and the difference comes from the analysis. Shots whose use or type differs are listed when both runs cut the video at the same places. Both players can be kept on the same moment.
+- **Two different clips.** Figures are listed without a change, a ranking or a verdict. The page says that length, camera angle and cuts change them, so they describe the footage and not the teams.
+- **What the page warns about.** Different frame rates, detectors or trackers. Kit A and kit B are named separately in each analysis, so kit A on one side may be kit B on the other; SportIQ does not match them up. Each activity map has its own colour scale.
+- **Missing figures** say "Not available", never 0, and get no change.
+- **Limits.** Two uploads of the same file count as different clips, because each upload has its own ID. The picker lists the 100 newest analyses.
