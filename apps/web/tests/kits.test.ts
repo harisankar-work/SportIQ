@@ -1,7 +1,7 @@
 // Run with: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_KIT_PICKS, analysedFrames, busiestFrame, canSubmit, pickCounts, togglePick, withKitPicks, type KitPick } from "../lib/kits.ts";
+import { MAX_KIT_PICKS, analysedFrames, busiestFrame, canSubmit, pickAdvice, pickCounts, togglePick, withKitPicks, type KitPick } from "../lib/kits.ts";
 
 const box = (x: number): [number, number, number, number] => [x, 100, x + 30, 190];
 const tr = (id: string, shot: string, times: number[], kit: string | null = "team_a", stable = true) => ({
@@ -46,6 +46,15 @@ test("both kits need a pick before re-analysing", () => {
   assert.equal(canSubmit([]).ok, false);
   assert.deepEqual(canSubmit([a]), { ok: false, reason: "Pick at least one player for kit B." });
   assert.deepEqual(canSubmit([a, b]), { ok: true });
+});
+
+test("a kit with a single pick gets advice, not a block", () => {
+  const a: KitPick = { t: 0.4, bbox_xyxy: box(0), kit: "team_a", trackId: "x" };
+  const b: KitPick = { ...a, kit: "team_b", trackId: "y" };
+  assert.equal(pickAdvice([a]), null); // the missing kit is said first
+  assert.match(pickAdvice([a, b]) ?? "", /kit A and kit B/);
+  assert.match(pickAdvice([a, { ...a, t: 0.6 }, b]) ?? "", /^Only one player for kit B\./);
+  assert.equal(pickAdvice([a, { ...a, t: 0.6 }, b, { ...b, t: 0.6 }]), null);
 });
 
 test("the new analysis keeps the previous config and sends only what the API needs", () => {

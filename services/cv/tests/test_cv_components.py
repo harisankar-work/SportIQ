@@ -707,6 +707,28 @@ def test_picked_kits_keep_the_users_labels_and_leave_officials_unresolved():
     assert cluster_teams(feats).assignments["white_0"][0] == "team_b"
 
 
+def test_a_pick_is_measured_over_its_segment_not_one_bad_frame():
+    from types import SimpleNamespace
+    from app.pipeline.team_clustering import picked_kit_samples
+    def track(tid, x, times):
+        return SimpleNamespace(track_id=tid, observations=[
+            SimpleNamespace(timestamp_seconds=t, bbox_xyxy=(x, 10, x + 20, 60)) for t in times])
+    white, yellow, dark = (np.array(c, np.float32) for c in (WHITE_KIT, YELLOW_KIT, BLACK_COAT))
+    times = [0.0, 0.2, 0.4, 0.6, 0.8]
+    tracks = [track("w", 100, times), track("y", 200, times), track("short", 300, times[:2])]
+    # Someone in dark clothes crosses in front of the white player on the picked frame (t = 0.4).
+    colours = {"w": [(i, dark if i == 2 else white) for i in range(5)], "y": [(i, yellow) for i in range(5)],
+               "short": [(0, yellow), (1, None)]}
+    def pick(kit, t, x, colour):
+        return {"kit": kit, "t": t, "bbox": [x + 1, 11, x + 21, 61], "colour": colour}
+    out = picked_kit_samples([pick("team_a", 0.4, 100, dark), pick("team_b", 0.4, 200, yellow)], tracks, colours)
+    assert np.allclose(out["team_a"], [white]) and np.allclose(out["team_b"], [yellow])
+    # No segment under the box, or too few clear crops in it: the picked frame's own colour, if there is one.
+    out = picked_kit_samples([pick("team_a", 0.4, 500, white), pick("team_b", 0.2, 300, yellow),
+                              pick("team_b", 0.4, 500, None)], tracks, colours)
+    assert np.allclose(out["team_a"], [white]) and np.allclose(out["team_b"], [yellow])
+
+
 def test_picked_kits_abstain_when_unmeasured_or_too_alike():
     from app.pipeline.team_clustering import assign_to_kits
     rng = np.random.default_rng(22)
