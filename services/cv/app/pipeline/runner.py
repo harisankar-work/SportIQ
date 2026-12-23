@@ -114,6 +114,11 @@ def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], qual
             prev = crowded_shots.get(shot_id, {"max_on_screen": 0, "frames_over_limit": 0})
             crowded_shots[shot_id] = {k: max(prev[k], info[k]) for k in prev}
     if set_aside:
+        if len(set_aside) == len(eligible_tracks):  # nothing left to group: say why, not "0 tracks had clear crops"
+            team.reason = (
+                f"In every usable shot, one kit colour had more people on screen at once than a team fields "
+                f"({TC.MAX_PLAYERS_PER_TEAM}). That happens in a ceremony, but also when officials or a goalkeeper are "
+                "counted with a team. Picking the kits yourself can help.")
         for tid in set_aside:
             team.assignments[tid] = ("unresolved", 0.0)
         for shot_id, info in crowded_shots.items():
@@ -134,6 +139,8 @@ def _describe_correction(shot_id: str, d: SC.ShotDecision) -> str:
     return f"{shot_id} ({', '.join(parts)})"
 
 
+# Below this the detector finds clearly fewer people (docs/RELEASE_REPORT.md, low resolution).
+LOW_RESOLUTION_LINES = 720
 STANDARD_LIMITATIONS = [
     "Track IDs are local to camera shots and do not identify real players.",
     "Highlights are an incomplete sample of a match; nothing here is a full-match statistic.",
@@ -163,6 +170,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     enable_numbers = bool(cfg.get("enable_jersey_numbers", True))
     enable_rejoin = bool(cfg.get("enable_track_rejoin", True))
     enable_broadcast = bool(cfg.get("enable_broadcast_render", True))
+    # Rendering takes about as long as the analysis itself, so it gets about half of the progress bar.
+    report_pct = 50 if enable_broadcast else 90
     is_demo_video = str(video["original_filename"]).startswith("sportiq_synthetic_demo")
     # The "demo_generator" label is only honoured for the registered demo clip.
     calibration_source = "demo_generator" if is_demo_video and cfg.get("calibration_source") == "demo_generator" else "user"
@@ -278,7 +287,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         writer.write(draw_annotations(f.image, boxes, {}, {}, dict(trails), f.timestamp_seconds, shot.shot_id))
 
         if f.index % 10 == 0 and duration > 0:
-            pct = 3 + 85 * min(1.0, f.timestamp_seconds / duration)
+            pct = 3 + (report_pct - 5) * min(1.0, f.timestamp_seconds / duration)
             repo.update_progress(
                 analysis_id, "analysing_frames",
                 f"Detecting players and tracking movement ({f.timestamp_seconds:.0f}s of {duration:.0f}s).", pct,
@@ -290,7 +299,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     check_cancel()
 
     # ---------- shots ----------
-    repo.update_progress(analysis_id, "building_report", "Grouping kit colours and building the visual report.", 90)
+    repo.update_progress(analysis_id, "building_report", "Grouping kit colours and building the visual report.", report_pct)
     shots = segmenter.finalize(duration)
     # The user's shot corrections (Amendment 15). A shot they left out contributes nothing below: no track
     # segments, kits, numbers or metrics. Its tracks are kept aside only to measure a kit picked in it.
@@ -592,6 +601,10 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     }
 
     limitations = list(STANDARD_LIMITATIONS)
+    if 0 < min(info.width, info.height) < LOW_RESOLUTION_LINES:
+        limitations.append(
+            f"The video is only {info.width}×{info.height}. Below {LOW_RESOLUTION_LINES} lines players in wide views get too "
+            "small to find, so many or all of them can be missing. Use a larger copy of the video if there is one.")
     if cov["coverage_ratio"] is not None and cov["coverage_ratio"] < 0.95:
         limitations.append(f"Only {cov['coverage_ratio'] * 100:.0f}% of the clip duration met the usable-footage criteria.")
     unusable = [r["shot_id"] for r in shot_rows if r["quality"] == "unusable"]
@@ -708,11 +721,17 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     results["artifacts"]["tactical_snapshot_url"] = None
     results["broadcast"] = {"status": "disabled"}
     if enable_broadcast:
-        repo.update_progress(analysis_id, "rendering", "Rendering the broadcast view.", 94)
+        def render_progress(seconds: float) -> None:
+            share = min(1.0, seconds / duration) if duration > 0 else 0.0
+            repo.update_progress(analysis_id, "rendering", f"Rendering the broadcast view ({seconds:.0f}s of {duration:.0f}s).",
+                                 report_pct + 3 + (96 - report_pct) * share)
+
+        render_progress(0.0)
         try:
             out = BC.render_broadcast(
                 path, out_dir, results, team.cluster_colors_bgr if team and team.status == "resolved" else None,
                 cameras, frame_size, info.fps, is_demo=is_demo_video, check_cancel=check_cancel,
+                on_progress=render_progress,
             )
             if out["path"] is not None:
                 results["artifacts"]["broadcast_video_url"] = f"/api/v1/artifacts/{analysis_id}/{out['path'].name}"

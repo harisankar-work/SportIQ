@@ -32,7 +32,7 @@ export function InfoTip({ text, label = "How is this calculated?" }: { text: str
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
         onBlur={() => setOpen(false)}
-        className="grid h-5 w-5 place-items-center rounded-full border border-line text-[11px] text-muted hover:text-text"
+        className="no-print grid h-6 w-6 place-items-center rounded-full border border-line text-[11px] text-muted hover:text-text"
       >
         ?
       </button>
@@ -53,7 +53,7 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 
 export function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   return (
-    <div className="mb-3 flex items-center justify-between gap-3">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <h2 className="text-base font-semibold tracking-tight">{children}</h2>
       {aside}
     </div>

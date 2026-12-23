@@ -76,7 +76,7 @@ export function SquadPanel({ squads, onChange, kitsResolved, palette, readNumber
   const fromStatsBomb = KITS.some((k) => squads[k].source === "statsbomb" && Object.keys(squads[k].players).length > 0);
 
   return (
-    <Card>
+    <Card className="no-print">
       <SectionTitle
         aside={
           <InfoTip text="You name the teams and list each squad's shirt numbers. SportIQ never guesses names: a name appears only when the kit groups were resolved, a shirt number was read for that kit, and your list has that number. Squad lists are saved only in this browser." />

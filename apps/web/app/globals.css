@@ -47,6 +47,33 @@ body {
 }
 
 @media print {
+  /* The dark theme's colours, swapped for ones that read on white paper. */
+  :root {
+    --color-ink: #fff;
+    --color-navy: #fff;
+    --color-panel: #fff;
+    --color-panel-2: #fff;
+    --color-line: #ccc;
+    --color-text: #000;
+    --color-muted: #444;
+    --color-lime: #3f6212;
+    --color-lime-dim: #3f6212;
+    --color-good: #15803d;
+    --color-limited: #b45309;
+    --color-unavail: #475569;
+    --color-danger: #b91c1c;
+  }
+  html {
+    color-scheme: light;
+    print-color-adjust: exact; /* keep the kit colours, bars and shot timeline */
+  }
+  /* Dark labels sit on bright fills, which stay bright on paper. */
+  .text-ink {
+    color: #070d1a !important;
+  }
+  .bg-lime {
+    background: #c4f141 !important;
+  }
   body {
     background: #fff;
     color: #000;

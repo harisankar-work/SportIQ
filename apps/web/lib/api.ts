@@ -188,10 +188,18 @@ export interface Results {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number) {
+  status: number;
+  constructor(message: string, status: number) {
     super(message);
     this.name = "ApiError";
+    this.status = status;
   }
+}
+
+/** What to tell the user when a request fails. The browser itself only says "Failed to fetch" when the service is down. */
+export function errorText(e: unknown, fallback: string): string {
+  if (!(e instanceof Error)) return fallback;
+  return e.message === "Failed to fetch" ? "Could not reach the SportIQ analysis service. Check that it is running, then try again." : e.message;
 }
 
 async function handle<T>(res: Response): Promise<T> {
@@ -257,7 +265,7 @@ export function uploadVideo(file: File, confirmRights: boolean, onProgress: (pct
 
 export const fmtSeconds = (s: number | null | undefined) => {
   if (s == null || !Number.isFinite(s)) return "—";
-  const m = Math.floor(s / 60);
-  const sec = s - m * 60;
-  return m > 0 ? `${m}:${sec.toFixed(0).padStart(2, "0")}` : `${sec.toFixed(1)}s`;
+  if (Number(s.toFixed(1)) < 60) return `${s.toFixed(1)}s`;
+  const whole = Math.round(s); // round first, so 119.7 s is 2:00 and not 1:60
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 };

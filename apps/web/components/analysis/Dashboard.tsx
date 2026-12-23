@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
-import { api, apiUrl, fmtSeconds, type JerseyNumbersValue, type MetricValue, type Results, type Shot, type Track } from "@/lib/api";
-import { Card, InfoTip, QualityBadge, SectionTitle } from "../ui";
+import { api, apiUrl, errorText, fmtSeconds, type JerseyNumbersValue, type MetricValue, type Results, type Shot, type Track } from "@/lib/api";
+import { Card, ErrorNote, InfoTip, QualityBadge, SectionTitle } from "../ui";
 import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
 import { BroadcastView } from "./BroadcastView";
 import { MarkerBar, MarkerList } from "./EventMarkers";
@@ -87,15 +87,26 @@ export function Dashboard({ results }: { results: Results }) {
     [results.tracks],
   );
 
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   async function deleteAnalysis() {
     if (!confirm("Delete this analysis and its generated files? The uploaded video and any other analyses of it stay. This cannot be undone.")) return;
-    await api.deleteAnalysis(results.analysis_id);
+    setDeleteError(null);
+    try {
+      await api.deleteAnalysis(results.analysis_id);
+    } catch (e) {
+      return setDeleteError(`The analysis was not deleted. ${errorText(e, "")}`);
+    }
     router.push("/analyse");
   }
 
   async function deleteAll() {
     if (!confirm("Delete the uploaded video, every analysis of it, all generated files and your event markers on it? This cannot be undone.")) return;
-    await api.deleteVideo(results.video_id);
+    setDeleteError(null);
+    try {
+      await api.deleteVideo(results.video_id);
+    } catch (e) {
+      return setDeleteError(`The video was not deleted. ${errorText(e, "")}`);
+    }
     try {
       localStorage.removeItem(markersKey(results.video_id));
     } catch {}
@@ -125,6 +136,7 @@ export function Dashboard({ results }: { results: Results }) {
           <button type="button" onClick={deleteAll} className="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-danger hover:text-danger">Delete video</button>
         </div>
       </header>
+      {deleteError && <ErrorNote>{deleteError}</ErrorNote>}
 
       <BroadcastView
         results={results}
@@ -433,7 +445,7 @@ function ShirtNumbers({ metric, tracks, palette, squads, kitsResolved, onSelect 
         aside={
           <span className="flex items-center gap-2">
             <span className="rounded-full border border-limited/50 px-2 py-0.5 text-xs text-limited">Experimental</span>
-            <InfoTip text="Digits are read with an OpenCV classifier on each frame. A track gets a number only when at least three frames agree. Tracks with the same kit group and number are linked across camera cuts. Not evaluated on real broadcast footage." />
+            <InfoTip text="Digits are read with an OpenCV classifier on each frame. A track gets a number only when at least four frames agree. Tracks with the same kit group and number are linked across camera cuts. Not evaluated on real broadcast footage." />
           </span>
         }
       >

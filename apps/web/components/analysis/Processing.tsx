@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import type { AnalysisStatus } from "@/lib/api";
-import { Card, Spinner } from "../ui";
+import { errorText, type AnalysisStatus } from "@/lib/api";
+import { Card, ErrorNote, Spinner } from "../ui";
 
 // Stages mirror what the worker actually reports. Cut detection, player detection
 // and tracking run in one streaming pass over the frames, so they share a stage.
@@ -16,6 +16,7 @@ const STAGES = [
 
 export function Processing({ status, onCancel, onRetry }: { status: AnalysisStatus; onCancel: () => Promise<void>; onRetry: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   // The broadcast view can be switched off when the analysis is started; then there is no render stage.
   const stages = status.config?.enable_broadcast_render === false ? STAGES.filter((s) => s.key !== "rendering") : STAGES;
   const idx = stages.findIndex((s) => s.key === status.stage);
@@ -25,8 +26,11 @@ export function Processing({ status, onCancel, onRetry }: { status: AnalysisStat
 
   const act = (fn: () => Promise<void>) => async () => {
     setBusy(true);
+    setError(null);
     try {
       await fn();
+    } catch (e) {
+      setError(errorText(e, "That did not work. Try again."));
     } finally {
       setBusy(false);
     }
@@ -37,9 +41,9 @@ export function Processing({ status, onCancel, onRetry }: { status: AnalysisStat
       <div aria-live="polite" className="space-y-5">
         <div className="flex items-center justify-between gap-3">
           <h1 className="text-xl font-semibold tracking-tight">
-            {failed ? "Analysis failed" : cancelled ? "Analysis cancelled" : "Analysing your footage"}
+            {failed ? "Analysis failed" : cancelled ? "Analysis cancelled" : running ? "Analysing your footage" : "Opening the results"}
           </h1>
-          {running && <Spinner />}
+          {!failed && !cancelled && <Spinner />}
         </div>
         <p className={failed ? "text-danger" : "text-muted"}>{status.message}</p>
 
@@ -86,7 +90,8 @@ export function Processing({ status, onCancel, onRetry }: { status: AnalysisStat
             </button>
           )}
         </div>
-        <p className="text-xs text-muted">You can refresh or leave this page; the job keeps running on the server.</p>
+        {error && <ErrorNote>{error}</ErrorNote>}
+        {running && <p className="text-xs text-muted">You can refresh or leave this page; the job keeps running on the server.</p>}
       </div>
     </Card>
   );

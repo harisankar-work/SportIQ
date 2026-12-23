@@ -29,5 +29,5 @@ The broadcast view (`broadcast.webm`, `tactical_snapshot.png`) is rendered from 
 ## People in the footage
 - No face recognition or biometric identification.
 - Track IDs are local to one camera shot and do not identify anyone.
-- **Shirt numbers (experimental, on by default, can be switched off per analysis):** SportIQ may read the number printed on a shirt and link tracks with the same kit group and number across camera cuts. A shirt number is not treated as an identity: it is never mapped to a name, there is no team-sheet lookup, and no face, body or gait features are used. Numbers are stored only in the analysis results and are deleted with them.
+- **Shirt numbers (experimental, on by default, can be switched off per analysis):** SportIQ may read the number printed on a shirt and link tracks with the same kit group and number across camera cuts. SportIQ never works out who someone is, and no face, body or gait features are used. A name appears only next to a number that is on a squad list the user entered (or filled from StatsBomb's open lineups) for that kit group. Squad lists stay in the user's browser (`localStorage`); they are never sent to the server and are not in the results, exports or video. Numbers are stored only in the analysis results and are deleted with them.
 - SportIQ does not score, rank or rate people.
