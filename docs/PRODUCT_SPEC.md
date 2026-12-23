@@ -1385,3 +1385,11 @@ The better tracker follows more people at once. On the World Cup demo clip that 
 - **Unchanged.** The limit of 11, the 1-second minimum and every other threshold. A shot still over the limit is set aside as before. Clips with no crowded shot, picked kits and per-shot grouping never use the second look.
 - **What it does not do.** Officials whose shirts look close to a kit still join it.
 - **Results.** `team_activity.third_colour` reports the colour left out, as before.
+
+## Amendment 21 (23 Dec 2026): a tracking video to share
+
+`scripts/render_tracking_video.py` draws the stored boxes on the original footage and joins chosen parts of finished analyses into one MP4.
+
+- **Only stored results.** Between analysed frames a box moves in a straight line, as in the broadcast view. Nobody is drawn before their first or after their last detection. Labels are shot-local track numbers, never names.
+- **Not presented as live.** The closing card says the boxes were added after the analysis.
+- **Rights.** Demo clips are credited on screen from the list in `scripts/fetch_demo_clips.py`; other footage needs a credit line. Videos go to the git-ignored `data/demo_video/` and are never committed.

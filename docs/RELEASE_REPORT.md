@@ -106,7 +106,7 @@ Picking the kits by hand works: the same clip with four picked players gives 13 
 
 - All footage, model weights and data used are in [DATA_SOURCES.md](DATA_SOURCES.md) and [MODEL_CARD.md](MODEL_CARD.md). None of it is in the repository.
 - Runtime packages use MIT, Apache-2.0, BSD, ISC, 0BSD, PSF, MPL-2.0 (`certifi`), CC BY 4.0 (`caniuse-lite` data) and LGPL-3.0 (the image library that comes with Next.js as an optional package). No GPL or AGPL package was found in their stated licences.
-- **SportIQ itself has no licence file.** Until the owner adds one, others may read the code but have no permission to reuse it.
+- **SportIQ itself had no licence file.** Added afterwards: the code is now under the MIT licence.
 
 ## Speed
 
