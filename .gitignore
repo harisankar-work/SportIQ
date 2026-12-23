@@ -24,6 +24,8 @@ data/samples/*
 !data/samples/README.md
 # Real demo clips fetched by scripts/fetch_demo_clips.py (CC-licensed, never committed)
 data/demo_clips/
+# Frames for scripts/accuracy_test.py (footage; only the marks in data/annotations/ are committed)
+data/accuracy/
 # Detector weights fetched by scripts/fetch_models.py (licence-checked, never committed)
 data/models/
 

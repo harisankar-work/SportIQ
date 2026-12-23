@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mark the people · SportIQ accuracy test</title>
+<style>
+  :root { color-scheme: dark; --ink: #070d1a; --panel: #111a2e; --line: #2a3653; --text: #e8eef9; --muted: #9fb0cf; --lime: #c4f141; --amber: #fbbf24; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--ink); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
+  header, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; background: var(--panel); }
+  header { border-bottom: 1px solid var(--line); }
+  footer { border-top: 1px solid var(--line); }
+  h1 { margin: 0 8px 0 0; font-size: 16px; }
+  button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--lime); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.main { background: var(--lime); border-color: var(--lime); color: var(--ink); font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  .push { margin-left: auto; }
+  #stage { flex: 1; min-height: 0; position: relative; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+  #frames { display: flex; flex-wrap: wrap; gap: 4px; }
+  #frames button { padding: 2px 0; width: 32px; font-size: 12px; }
+  #frames .done { border-color: var(--lime); color: var(--lime); }
+  #frames .skipped { color: var(--muted); text-decoration: line-through; }
+  #frames [aria-current=true] { background: var(--text); color: var(--ink); border-color: var(--text); }
+  #error { color: #fca5a5; }
+  details { width: 100%; }
+  ul { margin: 6px 0; padding-left: 20px; max-width: 90ch; }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mark the people</h1>
+  <button id="undo">Undo</button>
+  <button id="fit">Whole frame</button>
+  <span id="count" class="muted" role="status"></span>
+  <span id="error" role="alert"></span>
+  <span class="push"></span>
+  <button id="skip">Skip: no pitch in view</button>
+  <button id="done" class="main">Done, next frame</button>
+  <details open>
+    <summary>What to mark</summary>
+    <ul>
+      <li><b>Click each person on the pitch once</b>, on the chest: players, goalkeepers and referees. A green dot appears.</li>
+      <li>Wrong dot? Click it again to remove it, or press <b>Undo</b>.</li>
+      <li>Leave out the crowd, the benches and anyone behind the advertising boards.</li>
+      <li>Players too tangled to tell apart, or someone just outside the lines? <b>Drag a box</b> round them. That area counts neither for nor against SportIQ.</li>
+      <li>Press <b>Skip</b> only if the picture shows no pitch. Mark close-ups like any other picture.</li>
+      <li>Players too small? Scroll to zoom in, and hold <kbd>Space</kbd> and drag to move around.</li>
+    </ul>
+  </details>
+</header>
+<div id="stage"><canvas id="canvas" tabindex="0" aria-label="Video frame. Click each person once."></canvas></div>
+<footer><span class="muted">Frames</span><span id="frames"></span><span id="saved" class="muted push" role="status"></span></footer>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+let data = null, at = 0, history = [];
+let view = { s: 1, x: 0, y: 0 }, drag = null, space = false, emptyAsked = false, image = new Image(), pending = Promise.resolve();
+const frame = () => data.frames[at];
+const clone = (f) => ({ people: f.people.map((b) => [...b]), unsure: f.unsure.map((b) => [...b]) });
+const toFrame = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.s, (e.clientY - r.top - view.y) / view.s]; };
+const clampX = (v) => Math.min(Math.max(v, 0), frame().width), clampY = (v) => Math.min(Math.max(v, 0), frame().height);
+
+function fit() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  view.s = Math.min(w / frame().width, h / frame().height);
+  view.x = (w - frame().width * view.s) / 2; view.y = (h - frame().height * view.s) / 2;
+  draw();
+}
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(canvas.clientWidth * dpr); canvas.height = Math.round(canvas.clientHeight * dpr);
+  if (!data) return;
+  ctx.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.x, dpr * view.y);
+  ctx.imageSmoothingEnabled = view.s < 3;
+  if (image.complete && image.naturalWidth) ctx.drawImage(image, 0, 0);
+  frame().unsure.forEach(area);
+  if (drag && drag.mode === "mark" && drag.moved) area(drag.box);
+  frame().people.forEach(dot);
+}
+
+const DOT = 4;  // on screen, whatever the zoom
+function dot([x, y]) {
+  ctx.beginPath(); ctx.arc(x, y, DOT / view.s, 0, 2 * Math.PI);
+  ctx.fillStyle = "#c4f141"; ctx.fill();
+  ctx.lineWidth = 2 / view.s; ctx.strokeStyle = "#070d1a"; ctx.stroke();
+}
+
+function area([x1, y1, x2, y2]) {
+  ctx.fillStyle = "rgba(251,191,36,.18)"; ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+  ctx.lineWidth = 2 / view.s; ctx.strokeStyle = "#fbbf24"; ctx.setLineDash([6 / view.s, 4 / view.s]);
+  ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.setLineDash([]);
+}
+
+function show() {
+  const f = frame(), n = f.people.length;
+  $("count").textContent = `${n} ${n === 1 ? "person" : "people"} marked${f.unsure.length ? `, ${f.unsure.length} unsure ${f.unsure.length === 1 ? "area" : "areas"}` : ""}`;
+  $("undo").disabled = !history.length;
+  const left = data.frames.filter((x) => x.status === "todo").length;
+  $("saved").textContent = left ? `${left} of ${data.frames.length} frames left. Every change is saved.` : "All frames done. You can close this page.";
+  $("frames").replaceChildren(...data.frames.map((x, i) => {
+    const b = document.createElement("button");
+    b.textContent = i + 1; b.className = x.status;
+    b.setAttribute("aria-label", `Frame ${i + 1}, ${{ todo: "to do", done: "done", skipped: "skipped" }[x.status]}`);
+    b.setAttribute("aria-current", i === at);
+    b.onclick = () => open(i);
+    return b;
+  }));
+  draw();
+}
+
+/** Saves run one after another, so an older one can never overwrite a newer one. */
+function save() {
+  const f = frame(), body = JSON.stringify({ index: at, status: f.status, people: f.people, unsure: f.unsure });
+  pending = pending.then(async () => {
+    try {
+      const r = await fetch("/api/frame", { method: "POST", headers: { "Content-Type": "application/json", "X-SportIQ-Marks": "1" }, body });
+      if (!r.ok) throw new Error((await r.json()).error);
+      $("error").textContent = "";
+    } catch (e) {
+      $("error").textContent = `Not saved: ${e.message}. Check that the marking script is still running, then change a mark to try again.`;
+    }
+  });
+}
+
+function change(edit) { history.push(clone(frame())); edit(frame()); save(); show(); }
+
+function open(i) {
+  at = i; history = []; drag = null; emptyAsked = false;
+  $("error").textContent = "";
+  image = new Image();
+  image.onload = draw;
+  image.onerror = () => { $("error").textContent = "This frame's picture could not be loaded."; };
+  image.src = `/frames/${frame().file}`;
+  fit(); show();
+}
+
+function finish(status) {
+  // A slip of the Enter key must not record an empty pitch, which would count every detection as wrong.
+  if (status === "done" && !frame().people.length && !frame().unsure.length && !emptyAsked) {
+    emptyAsked = true;
+    $("error").textContent = "Nobody is marked. If the pitch really is empty, press Done again.";
+    return;
+  }
+  frame().status = status; save();
+  const n = data.frames.length;
+  for (let k = 1; k <= n; k++) if (data.frames[(at + k) % n].status === "todo") return open((at + k) % n);
+  show();
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  if (!data) return;
+  canvas.setPointerCapture(e.pointerId);
+  const p = toFrame(e);
+  if (space || e.button !== 0) drag = { mode: "pan", x: e.clientX - view.x, y: e.clientY - view.y };
+  else drag = { mode: "mark", from: p, start: [e.clientX, e.clientY], box: [...p, ...p], moved: false };
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (drag.mode === "pan") { view.x = e.clientX - drag.x; view.y = e.clientY - drag.y; }
+  else {
+    const p = toFrame(e), [a, b] = drag.from;
+    // A hand moves a little while clicking; only a real drag makes an area.
+    if (Math.hypot(e.clientX - drag.start[0], e.clientY - drag.start[1]) > 8) drag.moved = true;
+    drag.box = [clampX(Math.min(a, p[0])), clampY(Math.min(b, p[1])), clampX(Math.max(a, p[0])), clampY(Math.max(b, p[1]))];
+  }
+  draw();
+});
+canvas.addEventListener("pointerup", () => {
+  const d = drag; drag = null;
+  if (!d || d.mode !== "mark") return;
+  const [x, y] = d.from, f = frame();
+  if (d.moved) {
+    if (d.box[2] - d.box[0] >= 3 && d.box[3] - d.box[1] >= 3) change((g) => g.unsure.push(d.box)); else draw();
+    return;
+  }
+  if (x < 0 || y < 0 || x > f.width || y > f.height) return;
+  const near = f.people.findIndex(([a, b]) => Math.hypot(a - x, b - y) <= (DOT + 4) / view.s);
+  if (near >= 0) change((g) => g.people.splice(near, 1));
+  else change((g) => g.people.push([x, y]));
+});
+canvas.addEventListener("pointercancel", () => { drag = null; draw(); });
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (!data) return;
+  const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const s = Math.min(Math.max(view.s * Math.exp(-e.deltaY * 0.0015), 0.2), 16), k = s / view.s;
+  view = { s, x: mx - (mx - view.x) * k, y: my - (my - view.y) * k };
+  draw();
+}, { passive: false });
+
+const undo = () => { const b = history.pop(); if (b) { Object.assign(frame(), b); save(); show(); } };
+$("undo").onclick = undo;
+$("fit").onclick = fit;
+$("skip").onclick = () => finish("skipped");
+$("done").onclick = () => finish("done");
+addEventListener("keydown", (e) => {
+  if (!data) return;
+  const onButton = e.target instanceof HTMLButtonElement || e.target instanceof HTMLElement && e.target.tagName === "SUMMARY";
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+  else if (e.ctrlKey || e.metaKey || e.altKey) return;
+  else if (e.key === " " && !onButton) { e.preventDefault(); space = true; canvas.style.cursor = "grab"; }
+  else if (e.key === "Enter" && !onButton) finish("done");
+});
+addEventListener("keyup", (e) => { if (e.key === " ") { space = false; canvas.style.cursor = ""; } });
+new ResizeObserver(() => { if (data) fit(); }).observe($("stage"));
+fetch("/api/marks").then((r) => r.json()).then((d) => {
+  data = d;
+  open(Math.max(0, d.frames.findIndex((f) => f.status === "todo")));
+}).catch(() => { $("error").textContent = "Could not load the frames. Is the marking script still running?"; });
+</script>
+</body>
+</html>

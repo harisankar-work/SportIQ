@@ -58,7 +58,7 @@ services/cv/         FastAPI + OpenCV pipeline, SQLite job store, background wor
                      broadcast, metrics, annotation, runner
   app/demo/          synthetic, rights-free demo clip generator (with ground truth)
   tests/             pytest unit + integration tests
-scripts/             evaluate_synthetic.py, run_demo.py
+scripts/             evaluate_synthetic.py, accuracy_test.py, run_demo.py
 docs/                product spec, model card, evaluation, data sources, privacy & rights
 data/                samples/ and annotations/ (rights-cleared material only)
 ```
@@ -144,6 +144,7 @@ cd apps/web && npm test && npm run typecheck && npm run lint && npm run build
 services/cv/.venv/Scripts/python scripts/run_demo.py
 services/cv/.venv/Scripts/python scripts/evaluate_synthetic.py                    # reference numbers, classical detector
 services/cv/.venv/Scripts/python scripts/evaluate_synthetic.py --detector yolox    # wiring check only: YOLOX does not see drawn players
+services/cv/.venv/Scripts/python scripts/accuracy_test.py --help                      # held-out real footage: prepare, mark by hand, score
 ```
 
 Current results are in [docs/EVALUATION.md](docs/EVALUATION.md). They come from a **synthetic** clip and are not real-world accuracy claims.
@@ -177,4 +178,4 @@ Every file is checked against the SHA-1 that Commons publishes. The re-encoded v
 
 ## Status
 
-MVP vertical slice per [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md): phases 1–5 are implemented, including the calibration UI and the broadcast view (spec Amendment 3). Still to do before calling the MVP complete: evaluation on held-out **real** labelled footage, a licence-reviewed learned detector, and the Phase 6 release QA. See [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
+MVP vertical slice per [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md): phases 1–5 are implemented, including the calibration UI and the broadcast view (spec Amendment 3). Still to do before calling the MVP complete: evaluation of tracking on held-out **real** labelled footage (finding people has a first small result), a licence-reviewed learned detector, and the Phase 6 release QA. See [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/MODEL_CARD.md](docs/MODEL_CARD.md).

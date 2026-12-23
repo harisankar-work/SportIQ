@@ -1,0 +1,121 @@
+{
+  "what": "People found in single frames of real footage SportIQ was not developed on, against one click per person made by a person",
+  "generated_at": "2026-12-23T13:49:42+00:00",
+  "detector": {
+    "name": "opencv-dnn-yolox-s",
+    "version": "0.1.0",
+    "confidence_threshold": 0.35,
+    "analysis_width": 1280
+  },
+  "method": {
+    "right": "a box with a clicked person inside it, one box per person and one person per box",
+    "not_measured": "how tightly boxes fit; average precision",
+    "unsure_areas": "boxes mostly inside one count neither for nor against",
+    "range_95": "frames drawn again at random 2,000 times; frames of one clip are alike, so the real spread is wider"
+  },
+  "overall": {
+    "frames": 28,
+    "people_marked": 252,
+    "found": 226,
+    "missed": 26,
+    "wrong_boxes": 31,
+    "boxes_in_unsure_areas": 0,
+    "boxes_holding_several_people": 23,
+    "precision": 0.8794,
+    "recall": 0.8968,
+    "f1": 0.888,
+    "range_95": {
+      "precision": [
+        0.8361,
+        0.9187
+      ],
+      "recall": [
+        0.8304,
+        0.9448
+      ]
+    }
+  },
+  "clips": [
+    {
+      "name": "futve_2026",
+      "clip": "futve_zulia_portuguesa.webm",
+      "clip_sha256": "3a4598bdbb441c50948a3f0803c4038e714e24addd079945d42d0b2763f29120",
+      "marks_sha256": "9a2fbd72c9ebab6f42a7fa4f66b505ae92e2e055dc62f0ed2df70c9799d3106b",
+      "frames_skipped": 0,
+      "frames": 14,
+      "people_marked": 108,
+      "found": 98,
+      "missed": 10,
+      "wrong_boxes": 16,
+      "boxes_in_unsure_areas": 0,
+      "boxes_holding_several_people": 5,
+      "precision": 0.8596,
+      "recall": 0.9074,
+      "f1": 0.8829,
+      "range_95": {
+        "precision": [
+          0.7812,
+          0.9293
+        ],
+        "recall": [
+          0.7692,
+          0.9754
+        ]
+      }
+    },
+    {
+      "name": "nzl_can_2018",
+      "clip": "clip.webm",
+      "clip_sha256": "492d13f4290a79d51e9a156c8c788b05ed7f58d8e5efa8d99587aeb6bba3cb33",
+      "marks_sha256": "45925313aedd0b4d617c354dde388c3a6faf73266f9de24d8107bd13db225bb5",
+      "frames_skipped": 1,
+      "frames": 7,
+      "people_marked": 75,
+      "found": 68,
+      "missed": 7,
+      "wrong_boxes": 6,
+      "boxes_in_unsure_areas": 0,
+      "boxes_holding_several_people": 7,
+      "precision": 0.9189,
+      "recall": 0.9067,
+      "f1": 0.9128,
+      "range_95": {
+        "precision": [
+          0.8593,
+          0.961
+        ],
+        "recall": [
+          0.8361,
+          0.962
+        ]
+      }
+    },
+    {
+      "name": "zenit_chelsea_2021",
+      "clip": "clip.webm",
+      "clip_sha256": "2a7f33c46c5f9f211c33d4ed8b093c9de09e494558196d3775e1e7eb4fa8c58b",
+      "marks_sha256": "e033141eb0dc403a9cf7ae9940192a2bbd9a4bf7fe3f5532735100f30f29badf",
+      "frames_skipped": 1,
+      "frames": 7,
+      "people_marked": 69,
+      "found": 60,
+      "missed": 9,
+      "wrong_boxes": 9,
+      "boxes_in_unsure_areas": 0,
+      "boxes_holding_several_people": 11,
+      "precision": 0.8696,
+      "recall": 0.8696,
+      "f1": 0.8696,
+      "range_95": {
+        "precision": [
+          0.7969,
+          0.9243
+        ],
+        "recall": [
+          0.7193,
+          0.9538
+        ]
+      }
+    }
+  ]
+}
