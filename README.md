@@ -15,7 +15,7 @@
 | Shot-boundary detection | HSV histogram Bhattacharyya distance + adaptive threshold + min-shot debounce; shots typed by pitch-green ratio | `calcHist`, `compareHist`, `inRange` |
 | Player detection | Default: YOLOX-S person detector (Apache-2.0, OpenCV model zoo) on the pitch area, run with OpenCV's DNN module, when its weights are installed (`scripts/fetch_models.py`); otherwise the classical pitch-segmentation blob detector. Alternatives: OpenCV HOG people detector, or any YOLO-format ONNX model via `cv2.dnn` | `dnn.readNetFromONNX`, morphology, `connectedComponentsWithStats`, `HOGDescriptor`, `NMSBoxes` |
 | Tracking | ByteTrack-style two-stage association, reset at every cut; IDs are shot-local | `KalmanFilter` (+ SciPy Hungarian) |
-| Kit-colour groups | Torso Lab colour, k-means with separation check; abstains when unclear, in shots where one group has more people on screen than a team fields (11), and when the shots that agree on a pair hold under half the footage | `cvtColor` (Lab/HSV), `kmeans` |
+| Kit-colour groups | Torso Lab colour, k-means with separation check; abstains when unclear, in shots where one group has more people on screen than a team fields (11), and when the shots that agree on a pair hold under half the footage. Or pick a few players of each kit on the results page: their shirt colours set the two kits | `cvtColor` (Lab/HSV), `kmeans` |
 | Shirt numbers (experimental) | Kit-contrast mask, digit components, HOG + k-nearest-neighbours, multi-frame vote; abstains when too small | `threshold` (Otsu), `connectedComponentsWithStats`, `HOGDescriptor`, `ml.KNearest` |
 | Pitch calibration | Click ≥ 4 landmarks on a wide shot in the UI → homography with an error gate; four-point fits flagged as unverified | `findHomography`, `perspectiveTransform` |
 | Camera-motion compensation | Pitch corners (players masked) tracked with Lucas-Kanade flow, RANSAC similarity per frame, chained within a shot, so one calibration covers a panning shot | `goodFeaturesToTrack`, `calcOpticalFlowPyrLK`, `estimateAffinePartial2D` |
@@ -27,6 +27,10 @@
 `/matches` lists the matches StatsBomb publishes for free (World Cups, Euros, La Liga 2004–2021 with Messi's Barcelona, Champions League finals, women's competitions and more). Opening one shows, with no manual input: the score and key moments, team stats (StatsBomb xG, shots, passes, pressures), a shot map sized by xG, the freeze frame of any shot (where every player stood), an xG race chart, both passing networks up to each team's first change, and defensive-action heatmaps. You can paste the YouTube highlights to watch them in YouTube's embedded player next to the charts.
 
 The browser fetches the data from StatsBomb's GitHub each time; SportIQ never stores, bundles or redistributes it. That follows the [StatsBomb Public Data User Agreement](https://github.com/statsbomb/open-data/blob/master/LICENSE.pdf): analysis and research only, no redistribution, no commercial use. **If you publish screenshots or analysis, credit StatsBomb with their logo** (from statsbomb.com/media-pack). StatsBomb also asks users to register at statsbomb.com/resource-centre. Logic lives in `apps/web/lib/statsbomb.ts`; its tests use hand-made events only.
+
+### Picking the kits
+
+When kit grouping abstains or groups the wrong people, open "Pick the kits yourself" on the analysis page. The original upload pauses on an analysed frame with the track-segment boxes drawn on top: click two or three players of each kit, ideally from different shots, and re-run. The new analysis measures their shirt colours from the video and puts each track segment in the kit it is clearly closest to; anyone else stays unresolved. Only the frame time, the box and the kit are sent, never names or track IDs (spec Amendment 14).
 
 ### Squad lists (team and player names you supply)
 

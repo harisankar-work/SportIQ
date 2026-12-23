@@ -7,6 +7,7 @@ import { api, apiUrl, fmtSeconds, type JerseyNumbersValue, type MetricValue, typ
 import { Card, InfoTip, QualityBadge, SectionTitle } from "../ui";
 import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
 import { BroadcastView } from "./BroadcastView";
+import { KitPicker } from "./KitPicker";
 import { PitchCalibrator } from "./PitchCalibrator";
 import { SquadPanel } from "./SquadPanel";
 import { peakFromResults } from "@/lib/tracks";
@@ -33,11 +34,13 @@ export function Dashboard({ results }: { results: Results }) {
   const [highlight, setHighlight] = useState<string | null>(null);
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [calibrating, setCalibrating] = useState(false);
+  const [pickingKits, setPickingKits] = useState(false);
   const [heatKey, setHeatKey] = useState(results.artifacts.heatmap_urls[0]?.key ?? null);
   const m = results.metrics;
   const team = m.team_activity;
   const palette = (team?.cluster_colors_hex ?? null) as Record<string, string> | null;
   const teamResolved = team?.status === "resolved";
+  const userKits = team?.method === "user_kits" ? (team.user_kits as Record<KitKey, { picked: number; measured: number }> | null) : null;
   // Squad lists live only in this browser (Amendment 7). Dashboard renders client-side after results load.
   const [squads, setSquadsState] = useState<Squads>(() => {
     if (typeof window === "undefined") return emptySquads();
@@ -205,9 +208,34 @@ export function Dashboard({ results }: { results: Results }) {
                 {team?.status === "disabled" ? "Kit-colour grouping was turned off for this analysis." : `Unresolved. ${team?.reason ?? ""} SportIQ abstains rather than forcing a team assignment.`}
               </p>
             )}
-            <p className="mt-3 text-xs text-muted">Groups are colour clusters. Team names come only from your squad lists below. Referees and goalkeepers usually fall into “unresolved”.</p>
+            {userKits && (
+              <p className="mt-3 text-sm text-text">
+                {teamResolved
+                  ? `Set from the players you picked: ${userKits.team_a?.measured ?? 0} for kit A, ${userKits.team_b?.measured ?? 0} for kit B.`
+                  : `Players you picked: ${userKits.team_a?.measured ?? 0} of ${userKits.team_a?.picked ?? 0} measured for kit A, ${userKits.team_b?.measured ?? 0} of ${userKits.team_b?.picked ?? 0} for kit B.`}
+              </p>
+            )}
+            <p className="mt-3 text-xs text-muted">
+              {userKits && teamResolved ? "Each track segment joined the picked kit its shirt colour is clearly closest to." : "Groups are colour clusters."} Team names come only from your squad lists below. Referees and goalkeepers usually fall into “unresolved”.
+            </p>
+            {team?.status !== "disabled" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPickingKits(true);
+                  setTimeout(() => document.getElementById("kits")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                }}
+                className="no-print mt-3 rounded-lg border border-line px-3 py-1.5 text-sm hover:border-lime"
+              >
+                {userKits ? "Change the picked kits" : "Pick the kits yourself"}
+              </button>
+            )}
           </Card>
         </div>
+      </div>
+
+      <div id="kits" className="scroll-mt-4">
+        <KitPicker results={results} open={pickingKits} onClose={() => setPickingKits(false)} />
       </div>
 
       <ShirtNumbers metric={m.jersey_numbers} tracks={results.tracks} palette={teamResolved ? palette : null} squads={squads} kitsResolved={teamResolved} onSelect={goTo} />

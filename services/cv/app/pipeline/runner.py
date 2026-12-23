@@ -66,8 +66,12 @@ def _grouping_samples(colours: list[tuple[int, np.ndarray | None]]) -> list[np.n
     return kept
 
 
-def _cluster_kits(tracks: list, features: dict[str, list[np.ndarray]]) -> TeamResult:
-    """The whole clip first, each shot on its own if that abstains."""
+def _cluster_kits(tracks: list, features: dict[str, list[np.ndarray]],
+                  kit_samples: dict[str, list[np.ndarray]] | None = None) -> TeamResult:
+    """The whole clip first, each shot on its own if that abstains. With ``kit_samples`` (shirt colours of
+    players the user picked, Amendment 14) every track is compared with those two kits instead."""
+    if kit_samples is not None:
+        return TC.assign_to_kits({t.track_id: features.get(t.track_id, []) for t in tracks}, kit_samples)
     presence = {t.track_id: float(len(t.observations)) for t in tracks}
     team = cluster_teams({t.track_id: features.get(t.track_id, []) for t in tracks}, presence=presence)
     if team.status == "unresolved":
@@ -85,7 +89,7 @@ CROWD_ROUNDS = 3
 
 
 def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], quality_by_shot: dict[str, str],
-                sample_fps: float) -> TeamResult:
+                sample_fps: float, kit_samples: dict[str, list[np.ndarray]] | None = None) -> TeamResult:
     """Kit grouping of the stable tracks in usable shots.
 
     A shot where one kit group has more people on screen at once than a team fields is not match play (a
@@ -98,7 +102,7 @@ def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], qual
     set_aside: set[str] = set()
     crowded_shots: dict[str, dict] = {}
     for _ in range(CROWD_ROUNDS):
-        team = _cluster_kits([t for t in eligible_tracks if t.track_id not in set_aside], features)
+        team = _cluster_kits([t for t in eligible_tracks if t.track_id not in set_aside], features, kit_samples)
         crowded = TC.crowded_kit_groups(team.assignments, appearances, min_frames)
         crowded_ids = {shot_id for shot_id, _ in crowded}
         newly = {tid for tid in team.assignments if appearances[tid][0] in crowded_ids}
@@ -186,6 +190,10 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     frame_size = (info.width, info.height)
     motion = CameraMotionEstimator() if enable_pitch else None
     cam_samples: dict[str, list[tuple[float, np.ndarray, str, int]]] = defaultdict(list)
+    # Players the user picked as each kit (Amendment 14): their shirt colour is measured on the analysed frame.
+    kit_picks = list(cfg.get("kit_picks") or []) if enable_team else []
+    pick_samples: dict[str, list[np.ndarray]] = {"team_a": [], "team_b": []}
+    picks_seen: set[int] = set()
 
     repo.update_progress(analysis_id, "analysing_frames", "Detecting camera cuts and players; tracking within each shot.", 3)
     for f in sample_frames(path, sample_fps, settings.analysis_width, info.fps):
@@ -199,6 +207,12 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             if motion is not None:
                 motion.reset()
         shot = segmenter.current
+        for i, p in enumerate(kit_picks):
+            if i not in picks_seen and abs(f.timestamp_seconds - float(p["t"])) <= 0.5 / sample_fps + 1e-6:
+                picks_seen.add(i)
+                c = torso_feature(f.image, [v * f.scale for v in p["bbox_xyxy"]])
+                if c is not None:
+                    pick_samples[p["kit"]].append(c)
         if shot.shot_id not in shot_frames or shot.frame_count == 3:
             shot_frames[shot.shot_id] = f.image.copy()
 
@@ -268,11 +282,12 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     # Group once to learn the two kits, cut tracks whose shirt switches from one kit to the other, and
     # group again below with the pieces (pipeline/kit_changes.py). Only within a track, never across cuts.
     kit_splits: dict[str, tuple[list[int], list[str]]] = {}
+    kit_samples = pick_samples if kit_picks else None
     if enable_team:
         quality_by_shot = {s.shot_id: segmenter.classify(s)[1] for s in shots}
         centres = KC.centres_if_resolved(_group_kits(
             [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS], features, quality_by_shot,
-            sample_fps))
+            sample_fps, kit_samples))
         if centres is not None:
             tracks, kit_splits = KC.split_tracks_at_kit_changes(
                 tracks, colours, centres, max(3, round(KC.MIN_PIECE_SECONDS * sample_fps)),
@@ -356,7 +371,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
 
     # ---------- team grouping ----------
     if enable_team:
-        team = _group_kits(stable, features, {sid: meta[1] for sid, meta in shot_meta.items()}, sample_fps)
+        team = _group_kits(stable, features, {sid: meta[1] for sid, meta in shot_meta.items()}, sample_fps,
+                           kit_samples)
     else:
         team = None
 
@@ -534,6 +550,9 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             "per_shot": None if team is None or team.method != "per_shot" else team.shots,
             "crowded_shots": None if team is None else team.crowded_shots,
             "third_colour": None if team is None or not team.third_colour else team.third_colour,
+            "user_kits": None if team is None or kit_samples is None else {
+                k: {"picked": sum(1 for p in kit_picks if p["kit"] == k), "measured": len(kit_samples[k])}
+                for k in ("team_a", "team_b")},
             "cluster_colors_hex": None if team is None else {k: "#%02x%02x%02x" % (c[2], c[1], c[0]) for k, c in team.cluster_colors_bgr.items()},
             "heatmaps": team_heatmaps or None,
             "definition": "Tracked appearances split by kit-colour group. Groups are colour clusters, not named teams.",
@@ -556,6 +575,11 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         limitations.append(f"Kit-colour grouping unresolved: {team.reason}")
     if team is not None and team.status == "resolved" and team.method == "per_shot":
         limitations.append(team.reason)
+    if team is not None and team.status == "resolved" and team.method == "user_kits":
+        limitations.append(
+            "Kit groups were set from players picked by the user, not found automatically: each track segment joined "
+            "the picked kit its shirt colour is clearly closest to. Officials and staff dressed like a kit can still "
+            "join it.")
     if team is not None and team.third_colour:
         limitations.append(team.reason)
     if team is not None and team.crowded_shots:

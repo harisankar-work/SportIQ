@@ -99,7 +99,7 @@ Do NOT attempt in the first release:
 
 ### Release 1.1 — after MVP is stable
 
-- User-assisted team-colour selection.
+- User-assisted team-colour selection (done: Amendment 14, picking the kits by hand).
 - Manual pitch-corner calibration for selected wide shots.
 - Shot-by-shot review and correction.
 - Timeline event markers (shot, goal, corner, free kick) only where a validated detector exists; otherwise user-labelled/manual markers.
@@ -1310,3 +1310,14 @@ Replaying kit grouping on Real Madrid–Juventus with a random 10% to 30% of seg
 - **Why half.** With per-shot grouping forced on every demo clip and both detectors, the right pair was found with agreeing shots holding 81% to 100% of the time on screen. The wrong pairs in the replays held at most 35%, and 14% on the full clip. Half is a plain majority and sits between the two.
 - **What changes.** Only per-shot results. One shot on its own still resolves when it holds most of the footage, for example in a single-shot clip. Whole-clip grouping, the crowd rule and the third colour are unchanged. On the three demo clips whole-clip grouping resolves, so their results are unchanged.
 - **Results.** `team_activity.per_shot` statuses can be `unconfirmed`. The resolved per-shot reason also gives the agreeing shots' share of the time on screen.
+
+## Amendment 14 (23 Dec 2026): picking the kits by hand
+
+Automatic kit grouping abstains on clips where the kits are hard to separate, and sometimes groups the wrong people (Amendments 6, 12 and 13). Release 1.1 lists user-assisted team-colour selection. This is it.
+
+- **The flow.** On an analysis page, "Pick the kits yourself" opens the original upload paused on an analysed frame, starting at the frame with the most track segments, with those segments' boxes drawn on top. The user steps through the analysed frames of any usable shot, chooses kit A or kit B, and clicks players wearing that kit. At least one pick per kit is needed, and at most 20 in all. "Re-run analysis with these kits" starts a new analysis of the same upload with the previous settings (pitch calibrations included) and the picks. An analysis that used picks also offers to re-run with automatic grouping.
+- **What is sent.** `config.kit_picks` is a list of `{t, bbox_xyxy, kit}`: the analysed frame's time in seconds, the clicked box in source pixels, and `team_a` or `team_b`. Track IDs are not sent, because they are shot-local and need not repeat in a new run. No names, numbers or identities are sent, and squad lists stay in the browser.
+- **How the kits are set.** While sampling frames, the server measures each pick's shirt colour on the analysed frame within half a sampling interval of `t`, with the same torso crop used for every track. A pick that lands on no analysed frame, or whose box shows too little shirt, is not measured. Each kit's colour is the median of its measured picks. Kit grouping then compares every track segment with those two colours instead of looking for two groups. A segment joins the kit it is clearly closest to, with the same rules as automatic grouping: confidence at least 0.35, within the outlier limit, and fewer than a third of its frames looking like neither kit. The outlier limit uses the median distance of the clearly assigned segments to their kit. The user's labels are kept, so kit A is `team_a` and the squad list for kit A applies to it.
+- **When it still abstains.** If either kit has no measured pick, or the two picked colours are closer than the 18 that automatic grouping requires between kits, kit grouping is `unresolved` with a reason that says so. The crowd rule (Amendment 12) still sets aside a shot where one picked kit has more than 11 people on screen for at least 1 second. Per-shot grouping and the third colour are not used: the picks already say which two colours are the kits. Splitting tracks at a kit change (Amendment 10) uses the picked colours.
+- **What it does not do.** Picks set colours, not people: a pick is never linked to a track, a name or a later run. Officials or staff dressed close to a picked kit still join it, as with automatic grouping. A player picked in the wrong kit pulls that kit's colour towards the other one. Two or three picks per kit, from different shots, make the median robust.
+- **Results.** `team_activity.method` is `user_kits`. `team_activity.user_kits` gives, for each kit, how many players were picked and how many were measured, or is `null` when no picks were given. The reason and a limitation say that the kit groups came from players picked by the user.

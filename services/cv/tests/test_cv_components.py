@@ -690,6 +690,56 @@ def test_per_shot_pair_needs_most_of_the_footage_to_agree():
     assert r.status == "unresolved" and "hold only 20%" in r.reason
 
 
+def test_picked_kits_keep_the_users_labels_and_leave_officials_unresolved():
+    from app.pipeline.team_clustering import assign_to_kits
+    rng = np.random.default_rng(21)
+    feats = {**_shot_feats("white", WHITE_KIT, 6, rng), **_shot_feats("yellow", YELLOW_KIT, 6, rng),
+             **_shot_feats("ref", BLACK_COAT, 2, rng)}
+    picks = {"team_a": [np.array(WHITE_KIT, np.float32) + 2], "team_b": [np.array(YELLOW_KIT, np.float32) - 2]}
+    r = assign_to_kits(feats, picks)
+    assert r.status == "resolved" and r.method == "user_kits"
+    lab = {tid: a for tid, (a, _) in r.assignments.items()}
+    # White was picked as kit A, although automatic grouping names the darker kit A.
+    assert {lab[t] for t in lab if t.startswith("white")} == {"team_a"}
+    assert {lab[t] for t in lab if t.startswith("yellow")} == {"team_b"}
+    assert {lab[t] for t in lab if t.startswith("ref")} == {"unresolved"}  # far from both picked kits
+    assert "1 for kit A, 1 for kit B" in r.reason
+    assert cluster_teams(feats).assignments["white_0"][0] == "team_b"
+
+
+def test_picked_kits_abstain_when_unmeasured_or_too_alike():
+    from app.pipeline.team_clustering import assign_to_kits
+    rng = np.random.default_rng(22)
+    feats = {**_shot_feats("white", WHITE_KIT, 6, rng), **_shot_feats("yellow", YELLOW_KIT, 6, rng)}
+    r = assign_to_kits(feats, {"team_a": [np.array(WHITE_KIT, np.float32)], "team_b": []})
+    assert r.status == "unresolved" and "kit B could not be measured" in r.reason
+    assert all(a == "unresolved" for a, _ in r.assignments.values())
+    near_white = np.array(WHITE_KIT, np.float32) - np.array([10, 2, 2], np.float32)
+    r = assign_to_kits(feats, {"team_a": [np.array(WHITE_KIT, np.float32)], "team_b": [near_white]})
+    assert r.status == "unresolved" and "too close in colour" in r.reason
+
+
+def test_crowded_shot_is_set_aside_with_picked_kits_too():
+    from types import SimpleNamespace
+    from app.pipeline.runner import _group_kits
+    rng = np.random.default_rng(23)
+    times = [i / 5 for i in range(10)]
+    def track(tid, shot, centre):
+        obs = [SimpleNamespace(timestamp_seconds=t) for t in times]
+        return SimpleNamespace(track_id=tid, shot_id=shot, observations=obs), \
+            [np.array(centre, np.float32) + rng.normal(0, 2.0, 3) for _ in range(4)]
+    made = [track(f"w{i}", "play", (235, 128, 128)) for i in range(8)]
+    made += [track(f"y{i}", "play", (220, 110, 200)) for i in range(8)]
+    made += [track(f"g{i}", "ceremony", (230, 128, 127)) for i in range(20)]  # jackets close to the white kit
+    tracks, feats = [t for t, _ in made], {t.track_id: f for t, f in made}
+    picks = {"team_a": [np.array((235, 128, 128), np.float32)], "team_b": [np.array((220, 110, 200), np.float32)]}
+    team = _group_kits(tracks, feats, {"play": "good", "ceremony": "good"}, 5.0, kit_samples=picks)
+    groups = {tid: lab for tid, (lab, _) in team.assignments.items()}
+    assert team.status == "resolved" and team.method == "user_kits"
+    assert set(team.crowded_shots) == {"ceremony"} and all(groups[f"g{i}"] == "unresolved" for i in range(20))
+    assert {groups[f"w{i}"] for i in range(8)} == {"team_a"} and {groups[f"y{i}"] for i in range(8)} == {"team_b"}
+
+
 def test_runner_weighs_per_shot_footage_by_time_on_screen(monkeypatch):
     from types import SimpleNamespace
     import app.pipeline.runner as R
