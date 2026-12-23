@@ -5,7 +5,7 @@
 | Evaluation set | Status |
 |---|---|
 | Synthetic clip (OpenCV-rendered, with ground truth) | ✅ Automated: `scripts/evaluate_synthetic.py` → `docs/evaluation_synthetic.json` |
-| Held-out **real** broadcast footage: detection | ❌ Not yet: needs licensed, labelled footage (see DATA_SOURCES.md) |
+| Held-out **real** broadcast footage: detection | ✅ First result, small set: 28 frames from 3 matches, precision 0.879, recall 0.897 (`scripts/accuracy_test.py` → `docs/evaluation_real_detection.json`, below) |
 | Held-out real footage: tracking (HOTA/IDF1/MOTA) | ❌ Not yet: needs tracking ground truth (e.g. SoccerNet-Tracking, subject to its terms) |
 | Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
@@ -15,7 +15,46 @@
 | Real footage: shots corrected by the user (Amendment 15) | ⚠️ One before-and-after check on one clip (below); shot typing itself has no labelled evaluation on real footage |
 | Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
-**The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
+**The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** Detection has a first small held-out result; tracking has none. The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
+
+## Held-out detection results (YOLOX-S detector 0.1.0, 23 Dec 2026)
+
+One person marked everyone on the pitch in 30 frames from three matches that were never used to develop SportIQ. Two frames show no pitch and were skipped. Confidence threshold 0.35, frames 1280 px wide.
+
+| Footage | Frames | People marked | Found | Missed | Wrong boxes | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|---|
+| Zulia v Portuguesa, 2026 (TV broadcast) | 14 | 108 | 98 | 10 | 16 | 0.860 | 0.907 | 0.883 |
+| New Zealand v Canada U-17, 2018 (from the stands) | 7 | 75 | 68 | 7 | 6 | 0.919 | 0.907 | 0.913 |
+| Zenit v Chelsea, 2021 (from the stands) | 7 | 69 | 60 | 9 | 9 | 0.870 | 0.870 | 0.870 |
+| **All** | **28** | **252** | **226** | **26** | **31** | **0.879** | **0.897** | **0.888** |
+
+95% range from redrawing the frames: precision 0.836–0.919, recall 0.830–0.945. Three matches are too few to say how SportIQ does on football footage in general.
+
+**What the errors were.** Every miss and wrong box was looked at by eye after scoring. This sorts the errors; it does not change the numbers above.
+
+- *26 misses.* 13 are people overlapping or partly hidden by another, usually two people in one box. 10 are in three close-up frames. 2 are players at the far side, one of them partly behind the goal. For 1, at the frame edge, the click fell just outside a correct box.
+- *Close-ups are the weak spot.* Those three frames hold 11 people and SportIQ found 1. The detector only looks at the picture from a little above the top of the visible grass, so in a close-up it cuts people off at the chest or leaves out their heads, and in one frame it found no pitch at all. In the other 25 frames it found 225 of 241. That split was made after seeing the results, so it explains the score and is not a second score.
+- *31 wrong boxes.* 22 are real people who are not on the pitch: 8 touchline officials and 14 others beside or behind it (staff, stewards, camera operators, spectators). 2 are players the marker missed. 3 are on a marked player, but the click fell outside the box, twice because the box was cut short. 4 are not people, or can't be made out: a ball on a cone, two flags and a blur.
+- *Marks were not corrected after scoring.* Before scoring, the marks were seen to lack most assistant referees and about five partly hidden players, and to have a few clicks slightly off the player. The instructions asked for people just outside the lines to be boxed as "unsure"; none were, so those detections count as wrong. That lowers precision.
+- *23 boxes hold more than one clicked person.* Often that is two people standing close, each with a box; it also covers the merged players above.
+
+This footage must stay held out. A fix for close-ups has to be developed on other clips and only then checked here.
+
+## How the held-out detection test works
+
+`scripts/accuracy_test.py` measures how well SportIQ finds people in single frames of footage it was not developed on.
+
+1. `prepare` takes evenly spaced frames from a clip. They are picked by time only, never by what the detector finds.
+2. `mark` opens a local page where a person clicks everyone on the pitch, once each. The page never shows SportIQ's boxes.
+3. `score` runs the app's detector, with the app's own confidence threshold and filters, on the same frames. It refuses to give numbers until every frame is marked or skipped. It writes `docs/evaluation_real_detection.json`.
+
+A box is right when a clicked person is inside it, with one box per person and one person per box. Areas marked "unsure" (people who can't be told apart, and anyone just outside the pitch lines) count neither for nor against. The report gives precision, recall and F1, overall and per clip, a 95% range from redrawing the frames, and how many boxes hold more than one clicked person.
+
+**Why clicks and not boxes.** The first round of marking asked for a box round each person. Before any score was run, the boxes were looked at on their own: many covered only a head, and some people and most referees were unmarked, so an overlap score would have measured the marking. The method was changed to clicks and all frames were blanked to be marked again. The detector was first run on these frames after the second round was finished.
+
+What it does not measure: how tightly boxes fit (so there is no IoU or average precision, and an oversized box can still count as right), tracking, kit groups, shirt numbers, shot types, or the detections the tracker later drops or fills in. The set is small and frames of one clip are alike, so the true uncertainty is wider than the range shown.
+
+A dry run on 8 synthetic frames, marked from the generator's own ground truth and scored with the blob detector, gave 117 of 120 people found and no wrong boxes. Two boxes held more than one person: the blob detector merges players who overlap. That checks the tool, not SportIQ.
 
 ## Synthetic clip results (pipeline 0.1.0, blob detector 0.4.0, tracker 0.3.0, number reader 0.2.0, 23 Dec 2026)
 
