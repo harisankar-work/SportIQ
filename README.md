@@ -99,6 +99,26 @@ By default the analysis worker runs as a thread inside the API process (`SPORTIQ
 
 Docker: `docker compose up --build` (API, worker, web). The compose file was written without Docker available in the build environment, so it has not been run yet.
 
+## Run it in GitHub Codespaces (free, nothing runs on your computer)
+
+The repository has a [dev container](.devcontainer/devcontainer.json), so GitHub can run the whole app (analysis API and web app) on its own machines, and you use it in the browser.
+
+1. On the repository page on GitHub, click **Code → Codespaces → Create codespace on main**.
+2. Wait for the setup (several minutes the first time). It installs the Python service and the web app, fetches the YOLOX weights and the three demo clips, and builds the web app.
+3. When it finishes, SportIQ opens in a new browser tab. If it doesn't, open the **Ports** tab and click the globe next to port 3000 (SportIQ).
+
+Only port 3000 is used: the web app passes `/sportiq-api/*` through to the API inside the codespace (`SPORTIQ_API_PROXY_TARGET` in [apps/web/next.config.ts](apps/web/next.config.ts)), so the API is never exposed. Forwarded ports are private by default, so only you, signed in to GitHub, can open it.
+
+To analyse a demo clip, run this in the codespace's terminal (or upload your own clip from the web page):
+
+```bash
+services/cv/.venv/bin/python scripts/fetch_demo_clips.py --analyse http://127.0.0.1:8000 --only wc22_valencia
+```
+
+**Cost.** GitHub Free accounts get 120 core-hours of Codespaces a month (60 hours on the default 2-core machine, 30 on a 4-core one) and 15 GB-month of storage. Without a payment method on your account, GitHub stops your codespaces when the allowance is used up instead of charging you ([GitHub's billing page](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)). A codespace stops by itself after 30 minutes without activity; stop it from **Code → Codespaces** when you are done, and delete it when you no longer need it, since stored codespaces count against the storage allowance.
+
+**Speed.** On 2 cores the YOLOX detector takes about 1.3 s a frame (measured with 2 threads on a laptop), so a 2-minute clip takes roughly a quarter of an hour or more, plus the time to draw the overlay video (on the laptop that took about as long as the analysis itself). A 4-core machine (**Code → Codespaces → … → New with options**) is about twice as fast and uses the allowance twice as fast.
+
 ## Tests and evaluation
 
 ```bash
