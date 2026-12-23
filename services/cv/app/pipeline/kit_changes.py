@@ -140,7 +140,7 @@ def split_samples(samples: list[tuple[int, object]], cuts: list[int]) -> list[li
 
 
 def centres_if_resolved(team: TeamResult | None) -> np.ndarray | None:
-    """Both kit centres when the whole-clip grouping resolved; otherwise None (no split is attempted)."""
-    if team is None or team.status != "resolved" or team.method != "global" or len(team.centres_lab) != 2:
+    """Both kit centres when the whole-clip grouping (or the user's picked kits) resolved; otherwise None."""
+    if team is None or team.status != "resolved" or team.method not in ("global", "user_kits") or len(team.centres_lab) != 2:
         return None
     return np.stack([team.centres_lab[k] for k in sorted(team.centres_lab)])

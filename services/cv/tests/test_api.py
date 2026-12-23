@@ -117,6 +117,49 @@ def test_full_analysis_flow_and_delete(client, short_clip):
     assert client.get(f"/api/v1/analyses/{a['analysis_id']}").status_code == 404
 
 
+def test_picked_kits_set_the_kit_groups(client, short_clip):
+    """Amendment 14: players picked on analysed frames set the two kits; the server measures their colour."""
+    vid = upload(client, short_clip).json()["video_id"]
+    base = {"sample_fps": 5, "enable_broadcast_render": False, "enable_jersey_numbers": False}
+    first = client.post("/api/v1/analyses", json={"video_id": vid, "config": base}).json()["analysis_id"]
+    process_one(client.repo, client.app.state.settings)
+    auto = client.get(f"/api/v1/analyses/{first}/results").json()
+    assert auto["metrics"]["team_activity"]["status"] == "resolved"
+    assert auto["metrics"]["team_activity"]["user_kits"] is None
+    by_kit = {}
+    for t in auto["tracks"]:
+        if t["stable"] and t["team_cluster"] in ("team_a", "team_b"):
+            by_kit.setdefault(t["team_cluster"], t)
+    # Pick a player of each kit, with the labels swapped: kit A is the kit automatic grouping called B.
+    picks = [{"t": by_kit[auto_kit]["observations"][2]["timestamp_seconds"],
+              "bbox_xyxy": by_kit[auto_kit]["observations"][2]["bbox_xyxy"], "kit": picked}
+             for auto_kit, picked in (("team_b", "team_a"), ("team_a", "team_b"))]
+    second = client.post("/api/v1/analyses", json={"video_id": vid, "config": {**base, "kit_picks": picks}}).json()
+    process_one(client.repo, client.app.state.settings)
+    res = client.get(f"/api/v1/analyses/{second['analysis_id']}/results").json()
+    team = res["metrics"]["team_activity"]
+    assert team["status"] == "resolved" and team["method"] == "user_kits"
+    assert team["user_kits"] == {"team_a": {"picked": 1, "measured": 1}, "team_b": {"picked": 1, "measured": 1}}
+    assert any("picked by the user" in lim for lim in res["limitations"])
+    before = {t["track_id"]: t["team_cluster"] for t in auto["tracks"] if t["stable"]}
+    after = {t["track_id"]: t["team_cluster"] for t in res["tracks"] if t["stable"]}
+    swap = {"team_a": "team_b", "team_b": "team_a"}
+    both = [tid for tid in before if tid in after and before[tid] in swap and after[tid] in swap]
+    assert len(both) >= 6 and all(after[tid] == swap[before[tid]] for tid in both)
+
+
+def test_kit_picks_are_validated(client, short_clip):
+    vid = upload(client, short_clip).json()["video_id"]
+    pick = {"t": 1.0, "bbox_xyxy": [10, 10, 40, 90], "kit": "team_a"}
+    for bad in ({**pick, "bbox_xyxy": [40, 10, 10, 90]}, {**pick, "bbox_xyxy": [-5, 10, 40, 90]},
+                {**pick, "kit": "referee"}, {**pick, "bbox_xyxy": [10, 10, 40]}):
+        r = client.post("/api/v1/analyses", json={"video_id": vid, "config": {"kit_picks": [bad]}})
+        assert r.status_code == 422, bad
+    too_many = client.post("/api/v1/analyses", json={"video_id": vid, "config": {"kit_picks": [pick] * 21}})
+    assert too_many.status_code == 422
+    assert client.post("/api/v1/analyses", json={"video_id": vid, "config": {"kit_picks": [pick]}}).status_code == 201
+
+
 def test_delete_one_analysis_keeps_the_video(client, short_clip):
     v = upload(client, short_clip).json()
     first = client.post("/api/v1/analyses", json={"video_id": v["video_id"]}).json()["analysis_id"]

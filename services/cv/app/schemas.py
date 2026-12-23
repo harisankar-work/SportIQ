@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class YouTubeResolveRequest(BaseModel):
@@ -42,6 +42,25 @@ class TimedPitchPoints(PitchPoints):
     t: float = Field(ge=0.0, le=24 * 3600)
 
 
+class KitPick(BaseModel):
+    """A player the user clicked as wearing one of the two kits (Amendment 14): the box shown on the
+    analysed frame at time ``t``, in source pixels. The server measures the shirt colour itself."""
+
+    t: float = Field(ge=0.0, le=24 * 3600)
+    bbox_xyxy: list[float] = Field(min_length=4, max_length=4)
+    kit: Literal["team_a", "team_b"]
+
+    @model_validator(mode="after")
+    def _box(self) -> "KitPick":
+        x1, y1, x2, y2 = self.bbox_xyxy
+        if min(self.bbox_xyxy) < 0 or max(self.bbox_xyxy) > 20000 or x2 <= x1 or y2 <= y1:
+            raise ValueError("bbox_xyxy must be x1 < x2 and y1 < y2, in pixels")
+        return self
+
+
+MAX_KIT_PICKS = 20
+
+
 class AnalysisConfig(BaseModel):
     sample_fps: float = Field(5.0, ge=0.5, le=15.0)
     detector_confidence: float = Field(0.35, ge=0.05, le=0.95)
@@ -54,6 +73,8 @@ class AnalysisConfig(BaseModel):
     pitch_calibrations_by_time: list[TimedPitchPoints] | None = Field(None, max_length=50)
     calibration_source: Literal["user", "demo_generator"] = "user"
     enable_broadcast_render: bool = True
+    # Players the user picked as each kit; kit grouping then uses their colours instead of finding two groups.
+    kit_picks: list[KitPick] | None = Field(None, max_length=MAX_KIT_PICKS)
 
 
 class AnalysisCreate(BaseModel):

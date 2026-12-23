@@ -91,7 +91,7 @@ class TeamResult:
     assignments: dict[str, tuple[str, float]] = field(default_factory=dict)
     cluster_colors_bgr: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     separation: float | None = None
-    method: str = "global"  # "global" | "per_shot"
+    method: str = "global"  # "global" | "per_shot" | "user_kits"
     centres_lab: dict[str, np.ndarray] = field(default_factory=dict)
     shots: dict[str, dict] = field(default_factory=dict)  # per-shot outcome when method == "per_shot"
     crowded_shots: dict[str, dict] = field(default_factory=dict)  # shots set aside by crowded_kit_groups
@@ -178,6 +178,83 @@ def _without_third_colour(X, weights, criteria, min_separation, min_centre_dista
     return member, centres, spread, separation, c3[other], ratio
 
 
+def _assign(ids, X, track_features, centres, spread, member, names, min_track_confidence, max_other_share):
+    """Each track to its nearest kit centre, unless it is far from both, not clearly nearer one, or too many of
+    its frames look like neither kit."""
+    d = np.linalg.norm(X[:, None, :] - centres[None, :, :], axis=2)
+    assignments: dict[str, tuple[str, float]] = {tid: ("unresolved", 0.0) for tid in track_features}
+    outlier_limit = 3.0 * spread + 8.0
+    for i, tid in enumerate(ids):
+        near, far = sorted(d[i])
+        conf = float((far - near) / (far + near + 1e-6))
+        if not member[i]:
+            assignments[tid] = ("unresolved", 0.0)
+            continue
+        # Frames whose shirt looks like neither kit: a track that swapped from a player to a referee or
+        # keeper keeps a team-like median colour, but a third or more of its frames show the third colour.
+        frames = np.stack(track_features[tid]).astype(np.float32) * LAB_WEIGHTS
+        frame_near = np.linalg.norm(frames[:, None, :] - centres[None, :, :], axis=2).min(axis=1)
+        other_share = float(np.mean(frame_near > outlier_limit))
+        if near > outlier_limit or conf < min_track_confidence or other_share >= max_other_share:
+            assignments[tid] = ("unresolved", round(conf, 3))
+        else:
+            assignments[tid] = (names[int(np.argmin(d[i]))], round(conf, 3))
+    return assignments
+
+
+def assign_to_kits(
+    track_features: dict[str, list[np.ndarray]],
+    kit_samples: dict[str, list[np.ndarray]],
+    min_centre_distance: float = 18.0,
+    min_track_confidence: float = 0.35,
+    max_other_share: float = 1 / 3,
+) -> TeamResult:
+    """Kit groups from shirt colours of players the user picked (Amendment 14), instead of finding two groups.
+
+    Each kit's colour is the median of its picks. Tracks are assigned with the same rules as ``cluster_teams``;
+    the outlier limit's spread is the median distance of the clearly assigned tracks to their kit, so officials
+    and staff far from both picked colours stay unresolved. The user's labels are kept: kit A is ``team_a``.
+    """
+    unresolved = {tid: ("unresolved", 0.0) for tid in track_features}
+    missing = [k for k in ("team_a", "team_b") if not kit_samples.get(k)]
+    if missing:
+        which = " and ".join(k[-1].upper() for k in missing)
+        return TeamResult(
+            "unresolved",
+            f"The shirt colour of the players picked for kit {which} could not be measured (the frame was not "
+            f"analysed, or the box showed too little shirt), so no kit groups were set.",
+            unresolved, method="user_kits")
+    centres = np.stack([np.median(np.stack(kit_samples[k]), axis=0) for k in ("team_a", "team_b")])
+    centres = centres.astype(np.float32) * LAB_WEIGHTS
+    centre_dist = float(np.linalg.norm(centres[0] - centres[1]))
+    if centre_dist < min_centre_distance:
+        return TeamResult(
+            "unresolved",
+            f"The two kits picked are too close in colour to tell apart ({centre_dist:.0f} apart, at least "
+            f"{min_centre_distance:.0f} is needed), so no kit groups were set.",
+            unresolved, method="user_kits")
+    ids = [tid for tid, fs in track_features.items() if len(fs) >= MIN_FEATURES_PER_TRACK]
+    if not ids:
+        return TeamResult("insufficient_data", "No track had enough clear torso crops to compare with the picked kits.",
+                          unresolved, method="user_kits")
+    X = np.stack([np.median(np.stack(track_features[tid]), axis=0) for tid in ids]).astype(np.float32) * LAB_WEIGHTS
+    d = np.sort(np.linalg.norm(X[:, None, :] - centres[None, :, :], axis=2), axis=1)
+    clear = (d[:, 1] - d[:, 0]) / (d[:, 1] + d[:, 0] + 1e-6) >= min_track_confidence
+    spread = float(max(np.median(d[clear, 0]) if clear.any() else 4.0, 4.0))
+    names = {0: "team_a", 1: "team_b"}
+    assignments = _assign(ids, X, track_features, centres, spread, np.ones(len(ids), bool), names,
+                          min_track_confidence, max_other_share)
+    n = {k: len(kit_samples[k]) for k in ("team_a", "team_b")}
+    centres_lab = centres / LAB_WEIGHTS
+    return TeamResult(
+        "resolved",
+        f"Kit groups were set from the players you picked ({n['team_a']} for kit A, {n['team_b']} for kit B): each "
+        f"track segment joined the kit whose shirt colour it is clearly closest to.",
+        assignments, {names[k]: _lab_to_bgr(centres_lab[k]) for k in range(2)}, round(centre_dist / spread, 3),
+        method="user_kits", centres_lab={names[k]: centres_lab[k].copy() for k in range(2)},
+    )
+
+
 def cluster_teams(
     track_features: dict[str, list[np.ndarray]],
     min_separation: float = 2.5,
@@ -229,27 +306,11 @@ def cluster_teams(
         reason = (f"Two kit-colour groups were clearly separated after setting aside a third shirt colour seen "
                   f"{ratio:.1f} times as often as the less-seen kit (officials, staff or stewards); its "
                   f"{third['segments']} track segments stay unresolved.")
-    d = np.linalg.norm(X[:, None, :] - centres[None, :, :], axis=2)
     # Stable naming: team_a is the cluster with the lower L*a*b* lightness.
     order = np.argsort(centres[:, 0])
     names = {int(order[0]): "team_a", int(order[1]): "team_b"}
-    assignments: dict[str, tuple[str, float]] = {tid: ("unresolved", 0.0) for tid in track_features}
-    outlier_limit = 3.0 * spread + 8.0
-    for i, tid in enumerate(ids):
-        near, far = sorted(d[i])
-        conf = float((far - near) / (far + near + 1e-6))
-        if not member[i]:
-            assignments[tid] = ("unresolved", 0.0)
-            continue
-        # Frames whose shirt looks like neither kit: a track that swapped from a player to a referee or
-        # keeper keeps a team-like median colour, but a third or more of its frames show the third colour.
-        frames = np.stack(track_features[tid]).astype(np.float32) * LAB_WEIGHTS
-        frame_near = np.linalg.norm(frames[:, None, :] - centres[None, :, :], axis=2).min(axis=1)
-        other_share = float(np.mean(frame_near > outlier_limit))
-        if near > outlier_limit or conf < min_track_confidence or other_share >= max_other_share:
-            assignments[tid] = ("unresolved", round(conf, 3))
-        else:
-            assignments[tid] = (names[int(np.argmin(d[i]))], round(conf, 3))
+    assignments = _assign(ids, X, track_features, centres, spread, member, names,
+                          min_track_confidence, max_other_share)
     centres_lab = centres / LAB_WEIGHTS
     colours = {names[k]: _lab_to_bgr(centres_lab[k]) for k in range(2)}
     return TeamResult(

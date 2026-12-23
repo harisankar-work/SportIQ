@@ -11,6 +11,7 @@
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
 | Real footage: kit grouping with crowds and a third shirt colour (Amendment 12) | ⚠️ Hand check of crop montages on the 3 demo clips (below); no labelled evaluation |
 | Real footage: per-shot kit pairs need most of the footage (Amendment 13) | ⚠️ 2,107 replays of kit grouping on saved shirt colours of the 3 demo clips (below); no labelled evaluation |
+| Real footage: kit groups from picked players (Amendment 14) | ⚠️ Hand check on one clip with one set of picks (below); no labelled evaluation |
 | Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
 **The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
@@ -192,6 +193,16 @@ Amendment 13. **These are replays on the clips the rule was designed on, not an 
 
 - **Full clips:** whole-clip grouping resolves on all three demo clips, so their results are unchanged, as is the synthetic clip.
 - **The cost:** on Real Madrid–Juventus, 44 more replays in each run abstain instead of naming a wrong pair. Abstaining is the intended result when nothing confirms a pair.
+
+## Kit grouping: kits picked by hand (23 Dec 2026)
+
+Amendment 14. **A hand check of one clip with one set of picks, not an evaluation.**
+
+**What was run.** The World Cup demo clip with YOLOX, where whole-clip grouping already resolves. In the kit picker, two yellow players were picked for kit A and two maroon players for kit B, all on the busiest analysed frame (14.4 s). Crops of the four picked boxes were checked by hand: the kit A pick is yellow and both kit B picks are maroon. The re-run measured all four picks and grouped from them (`method: user_kits`).
+
+**Result.** All 39 stable segments are the same in both runs. The 30 segments that both runs grouped agree, with the labels swapped as picked: yellow is kit A with picks, kit B without. Two segments that automatic grouping put in the maroon group are `unresolved` with picks. On their crops, one is a person in black on screen for 21.8 s (an official, the case Amendment 12 says automatic grouping cannot separate) and the other is a box where a black-clad figure overlaps a yellow player. The other 7 unresolved segments are unresolved in both runs.
+
+**What it does not show.** How picks behave on clips where automatic grouping abstains or picks the wrong pair, which is where they matter most, or with a wrong pick. One run on one clip says nothing about accuracy in general.
 
 ## Methodology
 
