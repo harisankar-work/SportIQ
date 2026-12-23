@@ -36,6 +36,8 @@ When SportIQ uses a shot that isn't match play, or skips one that is, open "Revi
 
 To mark a goal, shot, corner, free kick or other event, pause the player on it and press its button underneath. Markers sit on the shot timeline: click one to jump back to that moment with the tracking drawn. They are your own notes, not detected events. They stay in your browser, survive a re-run of the same video, and export as CSV or JSON (spec Amendment 16).
 
+To compare two analyses, press **Compare** on an analysis page, or **Compare two** on the home page. Two runs of the same video show what your kit picks or shot corrections changed. Two different clips are listed side by side without a winner, because the camera and length differ (spec Amendment 17).
+
 ### Squad lists (team and player names you supply)
 
 On an analysis page, name the two kit groups and paste each squad ("9 Karim Benzema", one per line), or fill both from a StatsBomb match's lineups. A read shirt number then shows that player's name, but only when the kit groups were resolved and your list has the number, and the name is labelled as coming from your list. SportIQ never guesses names or recognises faces. Squad lists are kept only in your browser.

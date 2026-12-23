@@ -108,3 +108,13 @@ export function parseMarkers(raw: string, videoId: string, duration: number): Ma
   }
   return { ok: true, otherVideo: d.videoId !== videoId, set: { ...newMarkerSet(videoId), markers: markers.sort(byTime) } };
 }
+
+/** The markers this browser holds for a video; empty when there are none or storage is unavailable. */
+export function loadMarkers(videoId: string, duration: number): MarkerSet {
+  try {
+    const raw = localStorage.getItem(markersKey(videoId));
+    const r = raw ? parseMarkers(raw, videoId, duration) : null;
+    if (r?.ok) return r.set;
+  } catch {}
+  return newMarkerSet(videoId);
+}

@@ -55,7 +55,12 @@ export function RecentAnalyses() {
     <section aria-labelledby="recent" className="border-t border-line/70 py-12">
       <div className="mb-4 flex items-baseline justify-between gap-4">
         <h2 id="recent" className="text-2xl font-semibold tracking-tight">Recent analyses</h2>
-        {items && total > 0 && <span className="text-sm text-muted">{total} stored on this computer</span>}
+        {items && total > 0 && (
+          <span className="flex flex-wrap justify-end gap-x-4 text-sm text-muted">
+            {total} stored on this computer
+            {total > 1 && <Link href="/compare" className="text-lime underline">Compare two</Link>}
+          </span>
+        )}
       </div>
 
       {error === "unreachable" && (
