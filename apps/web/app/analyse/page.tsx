@@ -22,6 +22,7 @@ export default function AnalysePage() {
   const [sampleFps, setSampleFps] = useState(5);
   const [teams, setTeams] = useState(true);
   const [numbers, setNumbers] = useState(true);
+  const [broadcast, setBroadcast] = useState(true);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
@@ -56,7 +57,12 @@ export default function AnalysePage() {
     if (!video) return;
     setStarting(true);
     try {
-      const a = await api.startAnalysis(video.video_id, { sample_fps: sampleFps, enable_team_clustering: teams, enable_jersey_numbers: numbers });
+      const a = await api.startAnalysis(video.video_id, {
+        sample_fps: sampleFps,
+        enable_team_clustering: teams,
+        enable_jersey_numbers: numbers,
+        enable_broadcast_render: broadcast,
+      });
       router.push(`/analysis/${a.analysis_id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start the analysis.");
@@ -159,6 +165,15 @@ export default function AnalysePage() {
             <label className="flex items-center gap-3 text-sm sm:col-span-2">
               <input type="checkbox" checked={numbers} onChange={(e) => setNumbers(e.target.checked)} className="h-4 w-4 accent-lime" />
               Read shirt numbers (experimental; needs players large on screen)
+            </label>
+            <label className="flex items-start gap-3 text-sm sm:col-span-2">
+              <input type="checkbox" checked={broadcast} onChange={(e) => setBroadcast(e.target.checked)} className="mt-0.5 h-4 w-4 accent-lime" />
+              <span>
+                Render the broadcast view video
+                <span className="block text-xs text-muted">
+                  Encoding it can take as long as the analysis itself. Untick for a faster run: every other result is the same.
+                </span>
+              </span>
             </label>
           </fieldset>
           <div className="mt-5 flex flex-wrap gap-3">

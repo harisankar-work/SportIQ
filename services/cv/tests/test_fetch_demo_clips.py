@@ -205,3 +205,16 @@ def test_main_reuses_built_videos_unless_rebuild(tmp_path, monkeypatch, capsys):
     assert fdc.main(args) == 0 and fdc.main(args) == 0
     assert builds == ["tiny"] and "already built, kept" in capsys.readouterr().out
     assert fdc.main(args + ["--rebuild"]) == 0 and builds == ["tiny", "tiny"]
+
+
+def test_analyse_can_skip_the_broadcast_view(monkeypatch, tmp_path):
+    posted = []
+    monkeypatch.setattr(fdc, "_post_multipart", lambda url, path, fields: {"video_id": "vid_x"})
+    monkeypatch.setattr(fdc, "_post_json", lambda url, payload: posted.append((url, payload)) or {"analysis_id": "an_x"})
+    clip = tmp_path / "c.webm"
+    assert fdc.analyse("http://api/", clip) == "an_x"
+    assert fdc.analyse("http://api", clip, broadcast=False) == "an_x"
+    assert posted == [
+        ("http://api/api/v1/analyses", {"video_id": "vid_x", "config": {}}),
+        ("http://api/api/v1/analyses", {"video_id": "vid_x", "config": {"enable_broadcast_render": False}}),
+    ]

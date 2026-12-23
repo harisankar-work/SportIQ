@@ -16,7 +16,9 @@ const STAGES = [
 
 export function Processing({ status, onCancel, onRetry }: { status: AnalysisStatus; onCancel: () => Promise<void>; onRetry: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
-  const idx = STAGES.findIndex((s) => s.key === status.stage);
+  // The broadcast view can be switched off when the analysis is started; then there is no render stage.
+  const stages = status.config?.enable_broadcast_render === false ? STAGES.filter((s) => s.key !== "rendering") : STAGES;
+  const idx = stages.findIndex((s) => s.key === status.stage);
   const failed = status.status === "failed";
   const cancelled = status.status === "cancelled";
   const running = status.status === "queued" || status.status === "processing";
@@ -51,7 +53,7 @@ export function Processing({ status, onCancel, onRetry }: { status: AnalysisStat
               <p className="text-xs text-muted">Progress appears once the worker starts reading frames.</p>
             )}
             <ol className="space-y-2">
-              {STAGES.map((s, i) => {
+              {stages.map((s, i) => {
                 const state = i < idx ? "done" : i === idx ? "current" : "todo";
                 return (
                   <li key={s.key} className="flex items-center gap-3 text-sm">
