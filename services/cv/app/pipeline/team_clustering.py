@@ -301,9 +301,11 @@ def cluster_teams(
     max_other_share: float = 1 / 3,
     presence: dict[str, float] | None = None,
     allow_third_colour: bool = True,
+    try_third_colour: bool = False,
 ) -> TeamResult:
     """Two kit-colour groups. If they are not clearly separable, a third shirt colour may be set aside
-    (``allow_third_colour``; not used per shot). ``presence`` (observed frames per track) weighs how often a colour
+    (``allow_third_colour``; not used per shot). ``try_third_colour`` looks for one even when the kits separate
+    (the runner's second look at a crowded shot); without one the two groups stand. ``presence`` (observed frames per track) weighs how often a colour
     is on screen; without it every track counts once."""
     ids, feats = [], []
     for tid, fs in track_features.items():
@@ -325,24 +327,28 @@ def cluster_teams(
     member = np.ones(len(ids), bool)
     third: dict = {}
     reason = "Two kit-colour groups were clearly separated."
-    if separation < min_separation or centre_dist < min_centre_distance or small_cluster < 2:
+    separable = separation >= min_separation and centre_dist >= min_centre_distance and small_cluster >= 2
+    if not separable or try_third_colour:
         weights = np.array([float((presence or {}).get(tid, 1.0)) for tid in ids])
         found = (_without_third_colour(X, weights, criteria, min_separation, min_centre_distance)
                  if allow_third_colour else None)
-        if found is None:
+        if found is None and not separable:
             return TeamResult(
                 "unresolved",
                 "Kit colours were not clearly separable in this footage.",
                 {tid: ("unresolved", 0.0) for tid in track_features},
                 separation=round(separation, 3),
             )
+    else:
+        found = None
+    if found is not None:
         member, centres, spread, separation, third_centre, ratio = found
         third_lab = third_centre / LAB_WEIGHTS
         b, g, r = _lab_to_bgr(third_lab)
         third = {"colour_hex": "#%02x%02x%02x" % (r, g, b), "segments": int((~member).sum()),
                  "presence_vs_kits": round(ratio, 2)}
         reason = (f"Two kit-colour groups were clearly separated after setting aside a third shirt colour seen "
-                  f"{ratio:.1f} times as often as the less-seen kit (officials, staff or stewards); its "
+                  f"{ratio:.1f} times as often as the less-seen kit (officials, goalkeepers, staff or stewards); its "
                   f"{third['segments']} track segments stay unresolved.")
     # Stable naming: team_a is the cluster with the lower L*a*b* lightness.
     order = np.argsort(centres[:, 0])

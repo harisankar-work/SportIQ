@@ -285,7 +285,33 @@ Amendment 12, with YOLOX-S, on the three demo clips (overlay video off). **This 
 - **Real Madrid–Juventus.** Both crowded shots are set aside (71 segments: the ceremony and the grey jackets), and the 24 officials and staff segments stay unresolved. Real players in the right group stay about the same (44 against about 45), and clearly wrong segments fall from about 66 to 7. All grouped segments are in the match shot now. The stewards' yellow vests and the staff's white jackets are too close to the kits for colour to tell apart. This pass counted swaps and shared boxes a little more strictly than the earlier one, so 19 against about 16 is not a real difference.
 - **NK Nafta and World Cup:** identical groups (no crowded shot, and the two kits separate without the fallback). The World Cup referee and assistant referee in black are still in the maroon group (3 segments).
 - **Synthetic clip:** unchanged (no shot has more than 11 of one kit on screen, and the two kits separate).
-- **Later finding, tracker 0.4.0 (release check).** The World Cup clip no longer gets automatic kit groups. More people keep a steady track, so the maroon group, which also holds the two officials in black and the goalkeeper in light blue, reaches 12 to 13 on screen in 11 sampled frames, and the crowd rule sets aside the clip's only shot. This is a false alarm of the rule. The limit was not changed to suit this clip; picking the kits by hand works. See [RELEASE_REPORT.md](RELEASE_REPORT.md).
+- **Later finding, tracker 0.4.0 (release check).** The World Cup clip no longer gets automatic kit groups. More people keep a steady track, so the maroon group, which also holds the two officials in black and the goalkeeper in light blue, reaches 12 to 13 on screen in 11 sampled frames, and the crowd rule sets aside the clip's only shot. This is a false alarm of the rule. Amendment 20 fixes it without changing the limit (next section).
+
+## Kit grouping: a second look at crowded shots (23 Dec 2026)
+
+Amendment 20, with YOLOX-S and tracker 0.4.0. **These are replays on the three demo clips the change was designed on, not an evaluation.** The held-out footage was not used.
+
+**A wrong idea first.** The officials in black were thought to join the maroon kit because near-black shirt pixels are dropped before the colour is measured. Only about 5% of their shirt pixels are dropped, and keeping them changed no group on the World Cup clip and at most one segment on the others. That was not built.
+
+**What works.** Splitting the World Cup clip into three colours isolates exactly the people in light blue: both goalkeeper segments and a steward. Without them the maroon group never has more than 11 on screen.
+
+| Clip | Before | After |
+|---|---|---|
+| World Cup | No kit groups | 16 maroon, 13 yellow, 8 unresolved |
+| NK Nafta | 92 and 82, 58 unresolved | Identical |
+| Real Madrid–Juventus | 37 and 22, both crowded shots set aside | Identical |
+
+The World Cup row is a new full run in the app; the other two are the grouping replayed on saved shirt colours. Five crops of each of the 29 grouped World Cup segments, looked at by the coding agent, show 24 on players of the right kit, 3 whose box holds players of both teams for part of the time, and 2 on officials in black, in the maroon group. Those two are not caught: colour does not separate them.
+
+**Replays.** Each clip was grouped 301 times: once in full, then with a random 10%, 20% or 30% of segments left out. This is the final grouping pass:
+
+| Clip | Right pair before | Right pair after | Wrong pair before and after |
+|---|---|---|---|
+| World Cup | 230 | 301 | 0 |
+| NK Nafta | 301 | 301 | 0 |
+| Real Madrid–Juventus | 296 | 298 | 0 |
+
+The rest are abstentions. **The cost:** in 16 of the 301 Real Madrid–Juventus replays, the shot of grey jackets was at the limit without the third colour, so it was no longer set aside and 11 volunteers joined a kit group. The rule before let that shot through in 193 replays.
 
 ## Kit grouping: per-shot pairs need most of the footage (23 Dec 2026)
 

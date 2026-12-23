@@ -1376,3 +1376,12 @@ The Phase 6 release check is reported in `docs/RELEASE_REPORT.md`. It changed th
 - **Progress.** With the broadcast view on, the analysis fills the first half of the progress bar and writing the video the rest, counted in frames written.
 - **Permission.** The confirmation is asked again for every file. An uploaded clip that was never analysed is deleted when another file replaces it.
 - **Crowd rule message.** When every usable shot is set aside as crowded (Amendment 12), the reason says so and suggests picking the kits. The rule itself is unchanged.
+
+## Amendment 20 (23 Dec 2026): a second look before a shot is called crowded
+
+The better tracker follows more people at once. On the World Cup demo clip that pushed the maroon group to 12 or 13 on screen, because the goalkeeper in light blue and the officials are nearer to maroon than to yellow. The crowd rule (Amendment 12) then set aside the only shot, which was normal play.
+
+- **The second look.** When whole-clip grouping leaves a shot over the limit, three shirt colours are tried with the test of Amendment 12: the rarest must be on screen at most 0.6 times as much as the less-seen kit and far from both kits, and the kits must still separate. If leaving that colour out brings at least one shot back within the limit, that grouping is used and its people stay `unresolved`.
+- **Unchanged.** The limit of 11, the 1-second minimum and every other threshold. A shot still over the limit is set aside as before. Clips with no crowded shot, picked kits and per-shot grouping never use the second look.
+- **What it does not do.** Officials whose shirts look close to a kit still join it.
+- **Results.** `team_activity.third_colour` reports the colour left out, as before.
