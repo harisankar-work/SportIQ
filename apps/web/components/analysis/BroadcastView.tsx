@@ -13,7 +13,17 @@ export function BroadcastView({ results, onCalibrate }: { results: Results; onCa
   const snapshot = apiUrl(results.artifacts.tactical_snapshot_url);
   const [tab, setTab] = useState<"video" | "snapshot">("video");
   const b = results.broadcast;
-  if (!b || b.status === "disabled") return null;
+  if (!b) return null;
+  if (b.status === "disabled") {
+    return (
+      <Card>
+        <SectionTitle>Broadcast view</SectionTitle>
+        <p className="text-sm text-muted">
+          The broadcast view video and tactical snapshot were switched off when this analysis was started, to make it faster. All other results are unaffected.
+        </p>
+      </Card>
+    );
+  }
   if (!video) {
     return (
       <Card>

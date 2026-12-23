@@ -34,6 +34,7 @@ Usage (from repo root, with the CV service's venv):
   services/cv/.venv/Scripts/python scripts/fetch_demo_clips.py            # Windows
   services/cv/.venv/bin/python scripts/fetch_demo_clips.py                # macOS/Linux
   ... fetch_demo_clips.py --analyse http://localhost:8000                 # also upload + analyse
+  ... fetch_demo_clips.py --analyse http://localhost:8000 --no-broadcast  # faster: no broadcast view video
   ... fetch_demo_clips.py --out some/dir --only wc22_valencia
 """
 
@@ -363,12 +364,13 @@ def _post_json(url: str, payload: dict) -> dict:
         return json.load(r)
 
 
-def analyse(api: str, video: Path) -> str:
-    """Upload a prepared clip to a running SportIQ API and start a default analysis."""
+def analyse(api: str, video: Path, broadcast: bool = True) -> str:
+    """Upload a prepared clip to a running SportIQ API and start a default analysis
+    (without the broadcast view video when ``broadcast`` is False)."""
     api = api.rstrip("/")
     # These clips carry verified free licences (see CREDITS.md), which is what confirm_rights asserts.
     v = _post_multipart(f"{api}/api/v1/videos", video, {"confirm_rights": "true"})
-    a = _post_json(f"{api}/api/v1/analyses", {"video_id": v["video_id"], "config": {}})
+    a = _post_json(f"{api}/api/v1/analyses", {"video_id": v["video_id"], "config": {} if broadcast else {"enable_broadcast_render": False}})
     return a["analysis_id"]
 
 
@@ -379,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", choices=[c.key for c in CLIPS], action="append", help="prepare only these clips")
     ap.add_argument("--rebuild", action="store_true", help="rebuild videos even if an up-to-date copy exists")
     ap.add_argument("--analyse", metavar="API_URL", help="upload each clip to this SportIQ API and start an analysis")
+    ap.add_argument("--no-broadcast", action="store_true", help="with --analyse: skip the broadcast view video (much faster)")
     args = ap.parse_args(argv)
 
     clips = [c for c in CLIPS if not args.only or c.key in args.only]
@@ -410,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.analyse:
         for c, out in prepared:
-            aid = analyse(args.analyse, out)
+            aid = analyse(args.analyse, out, broadcast=not args.no_broadcast)
             print(f"  {c.key}: analysis {aid} started -> {args.analyse.rstrip('/')}/api/v1/analyses/{aid}")
         print("Open the web app's analysis page for each ID, or poll the URLs above. Analyses run one at a time.")
     return 0
