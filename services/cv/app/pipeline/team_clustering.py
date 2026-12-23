@@ -202,6 +202,44 @@ def _assign(ids, X, track_features, centres, spread, member, names, min_track_co
     return assignments
 
 
+def _iou(a, b) -> float:
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    inter = w * h
+    return float(inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter))
+
+
+PICK_MIN_IOU = 0.5
+
+
+def picked_kit_samples(picks: list[dict], tracks: list, colours: dict[str, list]) -> dict[str, list[np.ndarray]]:
+    """One shirt colour per pick: the median over the track segment whose box was clicked.
+
+    A single frame is a poor sample (someone crossing in front, blur, a box cut off at the shorts): with two
+    picks per kit it left one replay in ten or so with hardly anyone grouped (docs/EVALUATION.md). The segment is found
+    in this run by the picked box at the picked frame, so nothing depends on track IDs. A pick on no segment
+    with enough clear crops keeps the colour of its own frame. ``picks`` hold ``kit``, ``t`` (the analysed
+    frame's time), ``bbox`` and ``colour`` (that frame's colour or None); ``colours`` is per observation.
+    """
+    out: dict[str, list[np.ndarray]] = {"team_a": [], "team_b": []}
+    for p in picks:
+        best, best_iou = None, PICK_MIN_IOU
+        for t in tracks:
+            for o in t.observations:
+                if abs(o.timestamp_seconds - p["t"]) < 1e-6:
+                    iou = _iou(o.bbox_xyxy, p["bbox"])
+                    if iou >= best_iou:
+                        best, best_iou = t.track_id, iou
+                    break
+        seen = [c for _, c in colours.get(best, []) if c is not None] if best is not None else []
+        colour = np.median(np.stack(seen), axis=0) if len(seen) >= MIN_FEATURES_PER_TRACK else p["colour"]
+        if colour is not None:
+            out[p["kit"]].append(colour)
+    return out
+
+
 def assign_to_kits(
     track_features: dict[str, list[np.ndarray]],
     kit_samples: dict[str, list[np.ndarray]],

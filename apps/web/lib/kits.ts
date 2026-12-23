@@ -81,6 +81,14 @@ export function canSubmit(picks: KitPick[]): { ok: true } | { ok: false; reason:
   return { ok: true };
 }
 
+/** A kit set by a single pick depends on that one box; say so without blocking the re-run. */
+export function pickAdvice(picks: KitPick[]): string | null {
+  const n = pickCounts(picks);
+  const single = (["team_a", "team_b"] as PickedKit[]).filter((k) => n[k] === 1).map((k) => (k === "team_a" ? "A" : "B"));
+  if (single.length === 0 || !canSubmit(picks).ok) return null;
+  return `Only one player for kit ${single.join(" and kit ")}. If that box shows little of the shirt, the whole kit colour can be off: add another to be safer.`;
+}
+
 /**
  * Config for the new analysis: the previous one with these picks (or none, to go back to automatic kit
  * grouping). Everything else, such as pitch calibrations, is kept.

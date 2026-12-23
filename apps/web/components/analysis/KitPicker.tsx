@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, apiUrl, fmtSeconds, type Results } from "@/lib/api";
 import {
-  MAX_KIT_PICKS, analysedFrames, busiestFrame, canSubmit, pickCounts, togglePick, withKitPicks, type KitPick, type PickedKit,
+  MAX_KIT_PICKS, analysedFrames, busiestFrame, canSubmit, pickAdvice, pickCounts, togglePick, withKitPicks, type KitPick, type PickedKit,
 } from "@/lib/kits";
 import { Card, ErrorNote, SectionTitle, Spinner } from "../ui";
 
@@ -50,6 +50,7 @@ export function KitPicker({ results, open, onClose }: { results: Results; open: 
 
   const counts = pickCounts(picks);
   const ready = canSubmit(picks);
+  const advice = pickAdvice(picks);
   const shotNumber = (id: string) => results.shots.findIndex((s) => s.shot_id === id) + 1;
   const pickShot = (p: KitPick) => p.trackId.split("_track_")[0];
   const goFrame = (i: number) => shotId && setFrameByShot((m) => ({ ...m, [shotId]: Math.max(0, Math.min(frames.length - 1, i)) }));
@@ -166,6 +167,7 @@ export function KitPicker({ results, open, onClose }: { results: Results; open: 
               {ready.ok ? `${picks.length} player${picks.length === 1 ? "" : "s"} picked: ready.` : ready.reason}
               {picks.length >= MAX_KIT_PICKS && ` That's the most one analysis takes (${MAX_KIT_PICKS}).`}
             </p>
+            {advice && <p className="text-xs text-limited">{advice}</p>}
             {error && <ErrorNote>{error}</ErrorNote>}
             <button type="button" disabled={!ready.ok || busy} onClick={() => start(picks)}
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-lime px-4 py-2.5 text-sm font-semibold text-ink disabled:opacity-50">

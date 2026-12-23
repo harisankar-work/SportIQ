@@ -11,7 +11,7 @@
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
 | Real footage: kit grouping with crowds and a third shirt colour (Amendment 12) | ⚠️ Hand check of crop montages on the 3 demo clips (below); no labelled evaluation |
 | Real footage: per-shot kit pairs need most of the footage (Amendment 13) | ⚠️ 2,107 replays of kit grouping on saved shirt colours of the 3 demo clips (below); no labelled evaluation |
-| Real footage: kit groups from picked players (Amendment 14) | ⚠️ Hand check on one clip with one set of picks (below); no labelled evaluation |
+| Real footage: kit groups from picked players (Amendment 14) | ⚠️ Hand checks on two clips with one set of picks each, and replays of random picks on the 3 demo clips (below); no held-out evaluation |
 | Real footage: shirt numbers | ⚠️ Hand spot check only (14 reads on the first clips; 4 on the current demo clips with the blob detector, 6 with YOLOX, below); needs footage with per-track shirt-number labels |
 
 **The MVP release gate "detector and tracker evaluation on held-out footage" is NOT met yet.** The synthetic numbers below only check that the pipeline is wired correctly and guard against regressions. They do **not** show how SportIQ performs on real broadcast footage, where lighting, motion blur, crowding, camera zoom and graphics make detection much harder.
@@ -196,13 +196,46 @@ Amendment 13. **These are replays on the clips the rule was designed on, not an 
 
 ## Kit grouping: kits picked by hand (23 Dec 2026)
 
-Amendment 14. **A hand check of one clip with one set of picks, not an evaluation.**
+Amendment 14. **Hand checks and replays on the demo clips, not an evaluation.** The way a pick is measured was chosen on these same clips.
+
+### World Cup clip
 
 **What was run.** The World Cup demo clip with YOLOX, where whole-clip grouping already resolves. In the kit picker, two yellow players were picked for kit A and two maroon players for kit B, all on the busiest analysed frame (14.4 s). Crops of the four picked boxes were checked by hand: the kit A pick is yellow and both kit B picks are maroon. The re-run measured all four picks and grouped from them (`method: user_kits`).
 
 **Result.** All 39 stable segments are the same in both runs. The 30 segments that both runs grouped agree, with the labels swapped as picked: yellow is kit A with picks, kit B without. Two segments that automatic grouping put in the maroon group are `unresolved` with picks. On their crops, one is a person in black on screen for 21.8 s (an official, the case Amendment 12 says automatic grouping cannot separate) and the other is a box where a black-clad figure overlaps a yellow player. The other 7 unresolved segments are unresolved in both runs.
 
-**What it does not show.** How picks behave on clips where automatic grouping abstains or picks the wrong pair, which is where they matter most, or with a wrong pick. One run on one clip says nothing about accuracy in general.
+**Repeated after the change below.** That run measured each pick on its own frame only. With the same four picks measured over their segments, the official in black is still `unresolved`, but the overlap box (5 observations) is grouped with maroon again, as in automatic grouping. The 30 agreeing segments still agree.
+
+### Real Madrid–Juventus: several shots, a ceremony, officials and staff
+
+**Labels.** Before any picked-kit result was seen, every stable segment of the match shot and the line-up shot was labelled by hand from three crops: white kit, yellow kit, other (officials, bench, stewards, volunteers), or mixed (the box covers different people over time). That gives 55 player segments and 60 others; the 32 mixed ones are not scored.
+
+**A weakness found.** Picks were replayed on saved shirt colours: random players of each kit at random frames, grouped by the runner's own code. When each pick was measured on its one clicked frame, a single bad frame (someone crossing in front, blur, a box showing shorts) could set a whole kit's colour, and few players were then grouped. Taking the median over the picked box's whole track segment fixed most of it. The table gives the share of 270 random pick sets that grouped fewer than 70% of the usual number of players. On Real Madrid–Juventus the reference is the hand labels; on the other two clips it is automatic grouping.
+
+| Picks per kit | Real Madrid–Juventus: frame → segment | NK Nafta: frame → segment | World Cup: frame → segment |
+|---|---|---|---|
+| 1 | 15% → 10% | 17% → 2% | 20% → 8% |
+| 2 | 12% → 1% | 6% → 0% | 7% → 1% |
+| 3 | 1% → 1% | 4% → 0% | 4% → 4% |
+
+- **One pick per kit stays risky**, so the picker now says so.
+- **The cost:** a segment that swaps people partway is a worse sample than its clicked frame. With such a segment picked in both kits, 25% of sets grouped fewer than 30 of the 55 players instead of 13% (2 picks per kit), and 4% instead of 0% (3 picks). Using only the seconds around the click, or mixing the two, did not fix this and was worse on ordinary picks.
+- **A pick in the wrong kit** (a white player picked as yellow): with 2 picks per kit, over half of the sets grouped fewer than 30 of the 55 players. With 3 picks, 14% did.
+
+**In the app.** Kit A was picked as two white players (one in the match shot, one in the line-up shot) and kit B as two yellow players at two moments of the match shot. Compared with a fresh automatic run on the same code:
+
+| | Automatic | Picked kits |
+|---|---|---|
+| Player segments in the right kit | 43 of 55 | 43 of 55 |
+| Player segments in the wrong kit | 0 | 0 |
+| Player segments unresolved | 12 | 12 |
+| Other people grouped into a kit | 7 of 60 | 2 of 60 |
+
+- The five people no longer grouped are four stewards in yellow bibs and a seated person in white. The two that remain are staff in white shirts on the bench.
+- The same 12 player segments are unresolved in both runs: 9 have only 3 observations, 2 are in the line-up shot, and 1 has a box that mostly shows shorts.
+- The crowd rule set aside the ceremony and line-up shots in both runs. So a player picked in the line-up shot helps set the kit colour but stays unresolved.
+
+**What this does not show.** How picks do on a clip where automatic grouping abstains: it resolves on all three demo clips. Nor accuracy on other footage: the labels are one person's reading of small crops, on a clip the rules were designed on.
 
 ## Methodology
 

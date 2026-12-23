@@ -190,10 +190,10 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     frame_size = (info.width, info.height)
     motion = CameraMotionEstimator() if enable_pitch else None
     cam_samples: dict[str, list[tuple[float, np.ndarray, str, int]]] = defaultdict(list)
-    # Players the user picked as each kit (Amendment 14): their shirt colour is measured on the analysed frame.
+    # Players the user picked as each kit (Amendment 14): found by box on the analysed frame, then
+    # measured over the track segment that box belongs to (TC.picked_kit_samples).
     kit_picks = list(cfg.get("kit_picks") or []) if enable_team else []
-    pick_samples: dict[str, list[np.ndarray]] = {"team_a": [], "team_b": []}
-    picks_seen: set[int] = set()
+    picks_seen: dict[int, dict] = {}
 
     repo.update_progress(analysis_id, "analysing_frames", "Detecting camera cuts and players; tracking within each shot.", 3)
     for f in sample_frames(path, sample_fps, settings.analysis_width, info.fps):
@@ -209,10 +209,9 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         shot = segmenter.current
         for i, p in enumerate(kit_picks):
             if i not in picks_seen and abs(f.timestamp_seconds - float(p["t"])) <= 0.5 / sample_fps + 1e-6:
-                picks_seen.add(i)
-                c = torso_feature(f.image, [v * f.scale for v in p["bbox_xyxy"]])
-                if c is not None:
-                    pick_samples[p["kit"]].append(c)
+                box = [v * f.scale for v in p["bbox_xyxy"]]
+                picks_seen[i] = {"kit": p["kit"], "t": f.timestamp_seconds, "bbox": box,
+                                 "colour": torso_feature(f.image, box)}
         if shot.shot_id not in shot_frames or shot.frame_count == 3:
             shot_frames[shot.shot_id] = f.image.copy()
 
@@ -282,7 +281,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     # Group once to learn the two kits, cut tracks whose shirt switches from one kit to the other, and
     # group again below with the pieces (pipeline/kit_changes.py). Only within a track, never across cuts.
     kit_splits: dict[str, tuple[list[int], list[str]]] = {}
-    kit_samples = pick_samples if kit_picks else None
+    kit_samples = TC.picked_kit_samples(list(picks_seen.values()), tracks, colours) if kit_picks else None
     if enable_team:
         quality_by_shot = {s.shot_id: segmenter.classify(s)[1] for s in shots}
         centres = KC.centres_if_resolved(_group_kits(
@@ -299,6 +298,8 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
                     features[pid] = _grouping_samples(part)
                 for pid, part in zip(piece_ids, KC.split_samples(number_reads.pop(tid, []), cuts)):
                     number_reads[pid] = part
+            if kit_picks and kit_splits:  # a picked segment may have been cut: measure only the picked piece
+                kit_samples = TC.picked_kit_samples(list(picks_seen.values()), tracks, colours)
     stable = [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS]
     stable_by_shot: dict[str, int] = defaultdict(int)
     for t in stable:
