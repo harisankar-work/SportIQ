@@ -308,29 +308,44 @@ def main(detector: str = "pitch_blob") -> dict:
         spots = [[b["pitch_xy_m"] for i in ids for b in boxes_at[t] if b["gt_id"] == i] for t in boxes_at if t0 - 0.01 <= t <= t0 + pair["seconds"] + 0.01]
         pair_true = round(max(float(np.linalg.norm(np.subtract(*s))) for s in spots if len(s) == 2), 1)
     # Every "at least" number should be no larger than the true one at that moment.
+    def drawn_team(kit: str):
+        votes = sum((team_votes[t["track_id"]] for t in res["tracks"] if t["team_cluster"] == kit), Counter())
+        return votes.most_common(1)[0][0] if votes else None
+
+    def true_number(kind: str, team, t: float, limit: float = MIN_RUN_KMH) -> int:
+        here = {b["gt_id"]: np.array(b["pitch_xy_m"], float) for b in boxes_at[t] if b["team"] == team}
+        if kind in ("in_end_third", "in_penalty_area"):
+            inside = (lambda p: min(p[0], 105 - p[0]) <= 35) if kind == "in_end_third" else (lambda p: area_of(p) == "penalty_area")
+            ends = [p[0] < 52.5 for p in here.values() if inside(p)]
+            return int(max(sum(ends), len(ends) - sum(ends)))
+        true = 0
+        for who in here:
+            path = [(u, b["pitch_xy_m"]) for u in sorted(boxes_at) if abs(u - t) <= 1.61 for b in boxes_at[u] if b["gt_id"] == who]
+            ts, xy = np.array([u for u, _ in path]), np.array([p for _, p in path], float)
+            parts = [(ts >= a - 1e-6) & (ts <= a + 1.6 + 1e-6) for a in ts if a <= t <= a + 1.6 and a + 1.6 <= ts[-1] + 1e-6]
+            true += any(measure_stretch(ts[k], xy[k])[0] >= limit for k in parts)
+        return int(true)
+
     moments = []
     for kit, kinds in (res["metrics"]["moments"]["value"] or {}).items():
-        votes = sum((team_votes[t["track_id"]] for t in res["tracks"] if t["team_cluster"] == kit), Counter())
-        team = votes.most_common(1)[0][0] if votes else None
         for kind, m in kinds.items():
             if not m:
                 continue
-            t = round(m["timestamp_seconds"], 2)
-            here = {b["gt_id"]: np.array(b["pitch_xy_m"], float) for b in boxes_at[t] if b["team"] == team}
-            if kind == "in_end_third":
-                ends = [p[0] < 52.5 for p in here.values() if min(p[0], 105 - p[0]) <= 35]
-                true = max(sum(ends), len(ends) - sum(ends))
-            elif kind == "in_penalty_area":
-                ends = [p[0] < 52.5 for p in here.values() if area_of(p) == "penalty_area"]
-                true = max(sum(ends), len(ends) - sum(ends))
-            else:
-                true = 0
-                for who in here:
-                    path = [(u, b["pitch_xy_m"]) for u in sorted(boxes_at) if abs(u - t) <= 1.61 for b in boxes_at[u] if b["gt_id"] == who]
-                    ts, xy = np.array([u for u, _ in path]), np.array([p for _, p in path], float)
-                    parts = [(ts >= a - 1e-6) & (ts <= a + 1.6 + 1e-6) for a in ts if a <= t <= a + 1.6 and a + 1.6 <= ts[-1] + 1e-6]
-                    true += any(measure_stretch(ts[k], xy[k])[0] >= MIN_RUN_KMH for k in parts)
-            moments.append({"kit": kit, "kind": kind, "at_least": m["at_least"], "true": int(true)})
+            moments.append({"kit": kit, "kind": kind, "at_least": m["at_least"], "true": true_number(kind, drawn_team(kit), round(m["timestamp_seconds"], 2))})
+    # The same for every number a marker can show (two or more), at every analysed picture (Amendment 29).
+    over_time, too_large = {kind: [0, 0] for kind in ("running_together", "in_penalty_area")}, []
+    for row in res["metrics"]["moments"].get("over_time", []):
+        for kind, tally in over_time.items():
+            for t, n in zip(row["timestamps"], row[kind]):
+                if n >= 2 and round(t, 2) in boxes_at:
+                    team, at = drawn_team(row["team_cluster"]), round(t, 2)
+                    true = true_number(kind, team, at)
+                    tally[0] += n <= true
+                    tally[1] += 1
+                    if n > true:
+                        # For running: how many there are when people up to 1.5 km/h under the limit count too.
+                        near = true_number(kind, team, at, MIN_RUN_KMH - 1.5) if kind == "running_together" else None
+                        too_large.append({"kit": row["team_cluster"], "kind": kind, "timestamp_seconds": at, "at_least": n, "true": true, "true_with_near_the_limit": near})
     calibrated_shots = [s for s in res["shots"] if s["pitch_calibration"]["status"] == "calibrated"]
 
     jm = res["metrics"]["jersey_numbers"]
@@ -401,7 +416,9 @@ def main(detector: str = "pitch_blob") -> dict:
             "pair_said_within_m": pair and pair["within_m"], "pair_really_within_m": pair_true,
         },
         "moments": {"method": res["metrics"]["moments"]["method"], "numbers": moments,
-                    "not_larger_than_the_true_number": f"{sum(m['at_least'] <= m['true'] for m in moments)} of {len(moments)}"},
+                    "not_larger_than_the_true_number": f"{sum(m['at_least'] <= m['true'] for m in moments)} of {len(moments)}",
+                    "over_time_not_larger_than_the_true_number": {k: f"{ok} of {n}" for k, (ok, n) in over_time.items()},
+                    "over_time_too_large": too_large},
         "runs_view_render": {k: res.get("runs_view", {}).get(k) for k in ("status", "renderer", "codec", "fps", "frames")},
         "broadcast_render": {k: res.get("broadcast", {}).get(k) for k in ("status", "renderer", "codec", "fps", "size", "mini_map")},
         "coverage": res["coverage"],

@@ -4,6 +4,7 @@ import { useState, type ChangeEvent } from "react";
 import type { Results } from "@/lib/api";
 import { download } from "@/lib/download";
 import { MAX_MARKERS, MAX_MARKER_NOTE, markersToCSV, momentContext, newMarkerSet, parseMarkers, removeMarker, updateMarker, type Marker, type MarkerSet } from "@/lib/markers";
+import { afterMarker } from "@/lib/runs";
 import { EVENTS, eventInfo, fmtClock, type EventType } from "@/lib/tags";
 import { Card, ErrorNote, SectionTitle } from "../ui";
 
@@ -96,6 +97,7 @@ export function MarkerList({ results, set, onChange, onSeek }: { results: Result
           {set.markers.map((m) => {
             const e = eventInfo(m.type);
             const c = momentContext(results.shots, results.tracks, m.t, results.analysis.sample_fps);
+            const after = afterMarker(results.metrics.moments, results.shots, m.t);
             const name = `${e.label} at ${fmtClock(m.t)}`;
             return (
               <li key={m.id} className="rounded-lg border border-line p-2 text-sm">
@@ -114,6 +116,16 @@ export function MarkerList({ results, set, onChange, onSeek }: { results: Result
                     Shot {c.shot}: {c.used ? `${c.segments} track segment${c.segments === 1 ? "" : "s"} on screen` : "left out of the analysis"}
                   </p>
                 )}
+                {after && (
+                  <div className="mt-1 text-xs">
+                    <p className="text-muted">Seen in the {after.seconds} s after it:</p>
+                    {after.kits.map((k) => (
+                      <p key={k.kit}>
+                        <span className="font-medium">{k.kit}</span>: {k.text}
+                      </p>
+                    ))}
+                  </div>
+                )}
                 <input value={m.note} maxLength={MAX_MARKER_NOTE} placeholder="Note (optional)" aria-label={`Note for ${name}`}
                   onChange={(ev) => patch(m.id, { note: ev.target.value })}
                   className={`mt-1.5 w-full rounded border border-line bg-ink px-2 py-1 text-xs ${m.note ? "" : "print:hidden"}`} />
@@ -123,6 +135,9 @@ export function MarkerList({ results, set, onChange, onSeek }: { results: Result
         </ul>
       )}
       <p className="mt-3 text-xs text-muted">SportIQ does not detect events. Markers are your own, stay in this browser, and are kept when you re-run this video.</p>
+      {set.markers.some((m) => afterMarker(results.metrics.moments, results.shots, m.t)) && (
+        <p className="mt-1 text-xs text-muted">Counted from the people SportIQ followed. Anyone it missed would make the real number higher.</p>
+      )}
       <div className="no-print mt-3 flex flex-wrap gap-2 text-xs">
         <button type="button" disabled={!set.markers.length} onClick={() => download("sportiq-markers.csv", markersToCSV(set), "text/csv")} className={button}>Export CSV</button>
         <button type="button" disabled={!set.markers.length} onClick={() => download("sportiq-markers.json", JSON.stringify(set, null, 2), "application/json")} className={button}>Export JSON</button>

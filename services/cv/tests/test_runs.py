@@ -195,6 +195,16 @@ def test_people_are_counted_per_kit_and_only_when_they_run():
     assert not any(out["value"]["team_b"].values())
 
 
+def test_numbers_over_time_agree_with_the_busiest_moment():
+    out = _moments([*_group(3, kmh=20), *_group(2, "team_b", kmh=6, x=52, first=11)])
+    rows = {r["team_cluster"]: r for r in out["over_time"]}
+    assert set(rows) == {"team_a", "team_b"} and all(r["shot_id"] == "shot_001" for r in rows.values())
+    a = rows["team_a"]
+    assert len(a["timestamps"]) == len(a["running_together"]) == len(a["in_penalty_area"]) == 16
+    assert max(a["running_together"]) == out["value"]["team_a"]["running_together"]["at_least"] == 3
+    assert "over_time" not in _moments(_group(3), {**CHECKED, "fit_check": "unverified_minimum_points"})
+
+
 def test_a_missed_person_can_only_lower_the_numbers():
     everyone = _group(4, kmh=20)
     full = _moments(everyone)["value"]["team_a"]

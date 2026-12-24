@@ -17,12 +17,15 @@ import numpy as np
 from .pitch_calibration import PITCH_LENGTH_M, PITCH_WIDTH_M
 from .runs import BOX_DEPTH_M, BOX_SIDE_M, MAX_CALIBRATION_ERROR_M, MAX_GAP_S, MAX_OVERLAP, overlap, running_stretches, usable_shots
 
-METHOD = "sportiq-moments 1.1.0"  # 1.1.0 adds the end thirds
+METHOD = "sportiq-moments 1.2.0"  # 1.1.0 adds the end thirds, 1.2.0 the numbers over time
 HOLD = 3  # the number must hold for this many analysed pictures in a row (0.4 s at 5 a second)
 SAME_PERSON_M = 0.5  # two boxes of one kit this close may be the same person, so they count once
 MIN_COUNT = 2
 KINDS = ("running_together", "in_penalty_area", "in_end_third")
 THIRD_M = PITCH_LENGTH_M / 3
+# Kept for every analysed picture, so the page can say what was seen in the seconds after a moment the user marked
+# (Amendment 29). Markers stay in the browser, so the numbers have to come to them.
+OVER_TIME = ("running_together", "in_penalty_area")
 
 
 def _well_inside_a_box(xy) -> bool:
@@ -113,7 +116,10 @@ def find_moments(track_rows: list[dict], shot_rows: list[dict], frame_size: tupl
     if not usable:
         return {**out, "status": status}
     value: dict[str, dict] = {k: dict.fromkeys(KINDS) for k in ("team_a", "team_b")}
+    out["over_time"] = []
     for (team, shot_id), counts in count_timelines(track_rows, usable, frame_size, sample_fps).items():
+        out["over_time"].append({"shot_id": shot_id, "team_cluster": team, "timestamps": [t for t, _ in counts[OVER_TIME[0]]],
+                                 **{kind: [n for _, n in counts[kind]] for kind in OVER_TIME}})
         for kind, series in counts.items():
             most = max(n for _, n in series)
             if most < MIN_COUNT or (value[team][kind] and most <= value[team][kind]["at_least"]):

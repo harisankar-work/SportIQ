@@ -1,4 +1,4 @@
-// Running speeds (PRODUCT_SPEC Amendments 23 to 27). Pure functions; tested in tests/runs.test.ts.
+// Running speeds (PRODUCT_SPEC Amendments 23 to 29). Pure functions; tested in tests/runs.test.ts.
 
 export interface Run {
   track_id: string;
@@ -100,6 +100,43 @@ export function teamMoments(metric: Metric | undefined): TeamMoment[] {
       return m ? [{ kit: team === "team_a" ? ("Kit A" as const) : ("Kit B" as const), text: words(m.at_least), timestamp_seconds: m.timestamp_seconds }] : [];
     }),
   );
+}
+
+export const AFTER_SECONDS = 3;
+const MIN_AFTER_SECONDS = 1;
+
+interface OverTime {
+  shot_id: string;
+  team_cluster: string;
+  timestamps: number[];
+  running_together: number[];
+  in_penalty_area: number[];
+}
+
+/**
+ * What was seen in the seconds after a moment the user marked (Amendment 29): "Kit B: at least 5 in one penalty area".
+ * Only within the marker's own shot. Never compared with the seconds before it: people who stand close together,
+ * as before a penalty or a corner, are often missed. Null when there is nothing to say; a missing number is not a 0.
+ */
+export function afterMarker(
+  metric: Metric | undefined,
+  shots: { shot_id: string; start_seconds: number; end_seconds: number }[],
+  t: number,
+): { seconds: number; kits: { kit: "Kit A" | "Kit B"; text: string }[] } | null {
+  const rows = (metric as { over_time?: OverTime[] } | undefined)?.over_time;
+  const shot = shots.find((s) => t >= s.start_seconds && t < s.end_seconds);
+  if (!Array.isArray(rows) || !shot) return null;
+  const end = Math.min(t + AFTER_SECONDS, shot.end_seconds);
+  if (end - t < MIN_AFTER_SECONDS) return null;
+  const kits = (["team_b", "team_a"] as const).flatMap((team) => {
+    const row = rows.find((r) => r.shot_id === shot.shot_id && r.team_cluster === team);
+    if (!row) return [];
+    const most = (n: number[]) => Math.max(0, ...n.filter((_, i) => row.timestamps[i] >= t - 1e-3 && row.timestamps[i] <= end + 1e-3));
+    const [inside, running] = [most(row.in_penalty_area), most(row.running_together)];
+    const parts = [inside >= 2 ? `at least ${inside} in one penalty area` : "", running >= 2 ? `at least ${running} running at once` : ""].filter(Boolean);
+    return parts.length ? [{ kit: kitName(team) as "Kit A" | "Kit B", text: parts.join(", ") }] : [];
+  });
+  return kits.length ? { seconds: Math.floor((end - t) * 10 + 1e-6) / 10, kits: kits.reverse() } : null;
 }
 
 export interface Insight {
