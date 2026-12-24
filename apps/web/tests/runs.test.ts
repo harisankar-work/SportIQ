@@ -1,7 +1,7 @@
 // Run with: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { noRunsText, runLabel, runsFrom, type Run } from "../lib/runs.ts";
+import { insightsFrom, noRunsText, runDetails, runLabel, runMore, runsFrom, teamMoments, type Run } from "../lib/runs.ts";
 
 const run = (over: Partial<Run> = {}): Run => ({
   track_id: "shot_001_track_07", shot_id: "shot_001", team_cluster: "team_b", start_seconds: 1, end_seconds: 2.6, speed_kmh: 21, scatter_m: 0.1, ...over,
@@ -24,4 +24,54 @@ test("runs are named by kit and segment, not as players", () => {
   assert.equal(runLabel(run()), "Kit B, segment 7");
   assert.equal(runLabel(run({ track_id: "shot_001_track_14b", team_cluster: "unresolved" })), "Kit not known, segment 14b");
   assert.doesNotMatch(runLabel(run()), /player/i);
+});
+
+test("run details read as a sentence, and older results have none", () => {
+  const more = { moved_m: 11, start_area: "middle", end_area: "wing", opponent_within_m: 6 };
+  assert.equal(runDetails(run(more)), "11 m, from the middle to the wing. An opponent was within 6 m at the start.");
+  assert.equal(runDetails(run({ ...more, end_area: "middle", opponent_within_m: null })), "11 m, in the middle.");
+  assert.equal(runDetails(run({ ...more, start_area: "wing", opponent_within_m: null })), "11 m, on the wing.");
+  assert.equal(runDetails(run()), "");
+});
+
+test("how long a run lasted and how near the goal it came, and older results have none", () => {
+  assert.equal(runMore(run({ kept_up_seconds: 2.6, goal_from_m: 43, goal_to_m: 33 })), "Kept running for at least 2.6 s. From 43 m to 33 m from the goal.");
+  assert.equal(runMore(run({ kept_up_seconds: 1.6, goal_from_m: 10, goal_to_m: 10 })), "10 m from the goal.");
+  assert.equal(runMore(run({ kept_up_seconds: 3, goal_from_m: null, goal_to_m: null })), "Kept running for at least 3.0 s.");
+  assert.equal(runMore(run({ goal_from_m: 2, goal_to_m: 0 })), "From 2 m to 0 m from the goal.");
+  assert.equal(runMore(run()), "");
+});
+
+test("the end third is worded as at least", () => {
+  const value = { team_a: { in_end_third: { at_least: 8, timestamp_seconds: 14.6 } } };
+  assert.deepEqual(teamMoments({ value }).map((m) => m.text), ["At least 8 in the third nearest one goal"]);
+});
+
+test("insights say who was counted, and never speak for the whole team", () => {
+  const value = [
+    { kind: "more_running", team_cluster: "team_b", running: 5, measured: 7, other_running: 0, other_measured: 6, timestamp_seconds: 14.8 },
+    { kind: "ran_together", team_cluster: "team_b", seconds: 2.2, within_m: 7, timestamp_seconds: 14.8 },
+    { kind: "towards_goal", runs: 6, of: 7, timestamp_seconds: 11.2 },
+    { kind: "ended_in_box", runs: 4, of: 7, timestamp_seconds: 11.2 },
+    { kind: "something_newer", timestamp_seconds: 1 },
+  ];
+  const list = insightsFrom({ value });
+  assert.deepEqual(list.map((i) => i.text), [
+    "5 of 7 from Kit B were running. None of the 6 from Kit A were.",
+    "Two from Kit B ran together for at least 2.2 s.",
+    "6 of 7 measured runs went towards the goal.",
+    "4 of 7 measured runs ended in the penalty area.",
+  ]);
+  assert.match(list[0].detail, /could be measured/);
+  assert.equal(insightsFrom({ value: [{ ...value[0], other_running: 1 }] })[0].text, "5 of 7 from Kit B were running. 1 of 6 from Kit A were.");
+  assert.deepEqual(insightsFrom({ value: null, status: "requires_pitch_calibration" }), []);
+  assert.deepEqual(insightsFrom(undefined), []);
+});
+
+test("team moments say at least, and leave out what is missing", () => {
+  const value = { team_a: { running_together: null, in_penalty_area: { at_least: 4, timestamp_seconds: 13.2 } }, team_b: { running_together: { at_least: 4, timestamp_seconds: 14.6 }, in_penalty_area: null } };
+  const list = teamMoments({ value });
+  assert.deepEqual(list.map((m) => `${m.kit}: ${m.text}`), ["Kit A: At least 4 in one penalty area", "Kit B: At least 4 running at once"]);
+  assert.deepEqual(teamMoments({ value: null, status: "requires_pitch_calibration" }), []);
+  assert.deepEqual(teamMoments(undefined), []);
 });

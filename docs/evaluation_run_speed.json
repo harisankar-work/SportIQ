@@ -1,7 +1,7 @@
 {
-  "made_at": "2026-12-24T07:54:40+00:00",
+  "made_at": "2026-12-24T11:54:19+00:00",
   "pipeline_version": "0.1.0",
-  "method": "sportiq-runs 1.0.0",
+  "method": "sportiq-runs 1.2.0",
   "clip": "wc22_valencia.webm",
   "detector": "opencv-dnn-yolox-s",
   "pictures": 109,
@@ -20,6 +20,170 @@
   "difference_from_the_speed_shown_kmh": {
     "median": 0.6,
     "largest": 1.7
+  },
+  "difference_in_metres_moved": {
+    "runs": 4,
+    "median": 0.4,
+    "largest": 0.4
+  },
+  "difference_in_metres_to_goal": {
+    "distances": 8,
+    "largest": 1
+  },
+  "kept_up_stretches_that_are_also_a_run": "41 of 41, in 6 of 7 runs",
+  "insights": [
+    {
+      "kind": "more_running",
+      "team_cluster": "team_b",
+      "running": 5,
+      "measured": 7,
+      "other_running": 0,
+      "other_measured": 6,
+      "timestamp_seconds": 14.814,
+      "shot_id": "shot_001"
+    },
+    {
+      "kind": "ran_together",
+      "team_cluster": "team_b",
+      "track_ids": [
+        "shot_001_track_25",
+        "shot_001_track_23"
+      ],
+      "seconds": 2.2,
+      "within_m": 7,
+      "timestamp_seconds": 14.814,
+      "shot_id": "shot_001"
+    },
+    {
+      "kind": "towards_goal",
+      "runs": 6,
+      "of": 7,
+      "timestamp_seconds": 11.214
+    },
+    {
+      "kind": "ended_in_box",
+      "runs": 4,
+      "of": 7,
+      "timestamp_seconds": 11.214
+    }
+  ],
+  "running_or_not_confirmed": "10 of 10 measured again, 13 counted",
+  "people_counted": [
+    {
+      "track_id": "shot_001_track_12",
+      "team_cluster": "team_a",
+      "running": false,
+      "second_measurement_kmh": null
+    },
+    {
+      "track_id": "shot_001_track_07",
+      "team_cluster": "team_a",
+      "running": false,
+      "second_measurement_kmh": 5.8
+    },
+    {
+      "track_id": "shot_001_track_13",
+      "team_cluster": "team_a",
+      "running": false,
+      "second_measurement_kmh": 2.9
+    },
+    {
+      "track_id": "shot_001_track_15",
+      "team_cluster": "team_a",
+      "running": false,
+      "second_measurement_kmh": null
+    },
+    {
+      "track_id": "shot_001_track_22",
+      "team_cluster": "team_a",
+      "running": false,
+      "second_measurement_kmh": null
+    },
+    {
+      "track_id": "shot_001_track_29",
+      "team_cluster": "team_a",
+      "running": false,
+      "second_measurement_kmh": 3.0
+    },
+    {
+      "track_id": "shot_001_track_21",
+      "team_cluster": "team_b",
+      "running": true,
+      "second_measurement_kmh": 21.0
+    },
+    {
+      "track_id": "shot_001_track_26",
+      "team_cluster": "team_b",
+      "running": true,
+      "second_measurement_kmh": 21.1
+    },
+    {
+      "track_id": "shot_001_track_01",
+      "team_cluster": "team_b",
+      "running": false,
+      "second_measurement_kmh": 14.0
+    },
+    {
+      "track_id": "shot_001_track_25",
+      "team_cluster": "team_b",
+      "running": true,
+      "second_measurement_kmh": 19.1
+    },
+    {
+      "track_id": "shot_001_track_17b",
+      "team_cluster": "team_b",
+      "running": false,
+      "second_measurement_kmh": 10.6
+    },
+    {
+      "track_id": "shot_001_track_19",
+      "team_cluster": "team_b",
+      "running": true,
+      "second_measurement_kmh": 24.2
+    },
+    {
+      "track_id": "shot_001_track_23",
+      "team_cluster": "team_b",
+      "running": true,
+      "second_measurement_kmh": 14.6
+    }
+  ],
+  "pair_measured_again": {
+    "said_within_m": 7,
+    "largest_gap_m": 4.1,
+    "pictures": "8 of 10"
+  },
+  "moments": {
+    "team_a": {
+      "running_together": null,
+      "in_penalty_area": {
+        "at_least": 4,
+        "timestamp_seconds": 14.614,
+        "shot_id": "shot_001"
+      },
+      "in_end_third": {
+        "at_least": 8,
+        "timestamp_seconds": 14.614,
+        "shot_id": "shot_001"
+      }
+    },
+    "team_b": {
+      "running_together": {
+        "at_least": 5,
+        "timestamp_seconds": 15.014,
+        "shot_id": "shot_001"
+      },
+      "in_penalty_area": {
+        "at_least": 5,
+        "timestamp_seconds": 13.814,
+        "shot_id": "shot_001"
+      },
+      "in_end_third": {
+        "at_least": 7,
+        "timestamp_seconds": 17.214,
+        "shot_id": "shot_001"
+      }
+    }
   },
   "if_the_pitch_is_clicked_less_exactly": [
     {
@@ -47,7 +211,23 @@
       "second_measurement_kmh": 24.2,
       "second_scatter_m": 0.22,
       "sportiq_same_pictures_kmh": 24.7,
-      "difference_kmh": 0.5
+      "difference_kmh": 0.5,
+      "sportiq_goal_m": [
+        43,
+        33
+      ],
+      "second_measurement_goal_m": [
+        43,
+        34
+      ],
+      "sportiq_kept_up_s": 2.6,
+      "second_measurement_kept_up": {
+        "stretches": 6,
+        "also_a_run": 6,
+        "slowest_kmh": 22.3
+      },
+      "sportiq_moved_m": 11,
+      "second_measurement_moved_m": 10.7
     },
     {
       "track_id": "shot_001_track_26",
@@ -60,7 +240,16 @@
       "second_measurement_kmh": 21.8,
       "second_scatter_m": 0.18,
       "sportiq_same_pictures_kmh": 21.8,
-      "difference_kmh": -0.0
+      "difference_kmh": -0.0,
+      "sportiq_goal_m": [
+        11,
+        8
+      ],
+      "second_measurement_goal_m": null,
+      "sportiq_kept_up_s": 1.6,
+      "second_measurement_kept_up": null,
+      "sportiq_moved_m": 10,
+      "second_measurement_moved_m": null
     },
     {
       "track_id": "shot_001_track_21",
@@ -73,7 +262,23 @@
       "second_measurement_kmh": 21.4,
       "second_scatter_m": 0.15,
       "sportiq_same_pictures_kmh": 20.9,
-      "difference_kmh": -0.4
+      "difference_kmh": -0.4,
+      "sportiq_goal_m": [
+        46,
+        38
+      ],
+      "second_measurement_goal_m": [
+        47,
+        38
+      ],
+      "sportiq_kept_up_s": 2.4,
+      "second_measurement_kept_up": {
+        "stretches": 4,
+        "also_a_run": 4,
+        "slowest_kmh": 19.3
+      },
+      "sportiq_moved_m": 9,
+      "second_measurement_moved_m": 9.4
     },
     {
       "track_id": "shot_001_track_25",
@@ -86,7 +291,20 @@
       "second_measurement_kmh": 19.4,
       "second_scatter_m": 0.24,
       "sportiq_same_pictures_kmh": 19.3,
-      "difference_kmh": -0.1
+      "difference_kmh": -0.1,
+      "sportiq_goal_m": [
+        9,
+        7
+      ],
+      "second_measurement_goal_m": null,
+      "sportiq_kept_up_s": 3.8,
+      "second_measurement_kept_up": {
+        "stretches": 10,
+        "also_a_run": 10,
+        "slowest_kmh": 18.1
+      },
+      "sportiq_moved_m": 8,
+      "second_measurement_moved_m": null
     },
     {
       "track_id": "shot_001_track_33",
@@ -99,7 +317,23 @@
       "second_measurement_kmh": 19.0,
       "second_scatter_m": 0.14,
       "sportiq_same_pictures_kmh": 18.7,
-      "difference_kmh": -0.3
+      "difference_kmh": -0.3,
+      "sportiq_goal_m": [
+        29,
+        24
+      ],
+      "second_measurement_goal_m": [
+        29,
+        24
+      ],
+      "sportiq_kept_up_s": 4.6,
+      "second_measurement_kept_up": {
+        "stretches": 7,
+        "also_a_run": 7,
+        "slowest_kmh": 18.2
+      },
+      "sportiq_moved_m": 8,
+      "second_measurement_moved_m": 8.4
     },
     {
       "track_id": "shot_001_track_14b",
@@ -112,7 +346,20 @@
       "second_measurement_kmh": 19.7,
       "second_scatter_m": 0.52,
       "sportiq_same_pictures_kmh": 19.3,
-      "difference_kmh": -0.4
+      "difference_kmh": -0.4,
+      "sportiq_goal_m": [
+        19,
+        11
+      ],
+      "second_measurement_goal_m": null,
+      "sportiq_kept_up_s": 2.2,
+      "second_measurement_kept_up": {
+        "stretches": 2,
+        "also_a_run": 2,
+        "slowest_kmh": 17.1
+      },
+      "sportiq_moved_m": 8,
+      "second_measurement_moved_m": null
     },
     {
       "track_id": "shot_001_track_23",
@@ -125,7 +372,23 @@
       "second_measurement_kmh": 16.6,
       "second_scatter_m": 0.16,
       "sportiq_same_pictures_kmh": 16.5,
-      "difference_kmh": -0.1
+      "difference_kmh": -0.1,
+      "sportiq_goal_m": [
+        10,
+        10
+      ],
+      "second_measurement_goal_m": [
+        10,
+        9
+      ],
+      "sportiq_kept_up_s": 3.8,
+      "second_measurement_kept_up": {
+        "stretches": 12,
+        "also_a_run": 12,
+        "slowest_kmh": 14.5
+      },
+      "sportiq_moved_m": 7,
+      "second_measurement_moved_m": 7.4
     }
   ],
   "limits": "One clip and one calibration. The second measurement uses the same pictures and the same pitch size, so it checks the method and is not a comparison with a known speed."

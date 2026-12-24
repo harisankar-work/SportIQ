@@ -75,16 +75,139 @@
     "max_error_m": 1.72
   },
   "running_speeds": {
-    "method": "sportiq-runs 1.0.0",
+    "method": "sportiq-runs 1.2.0",
     "note": "Drawn players on known paths, with the generator's landmarks as calibration. Says nothing about real footage.",
     "runs_reported": 14,
     "runs_on_one_player_throughout": 14,
     "median_error_kmh": 0.3,
-    "max_error_kmh": 1.5
+    "max_error_kmh": 1.5,
+    "max_error_metres_moved": 1.1,
+    "opponent_really_within": "203 of 203 positions",
+    "max_error_metres_to_goal": 1,
+    "kept_up_no_longer_than_the_truth": "13 of 14 runs",
+    "kept_up_seconds_reported_and_true": [
+      [
+        2.6,
+        2.8
+      ],
+      [
+        2.2,
+        2.8
+      ],
+      [
+        2.4,
+        5.2
+      ],
+      [
+        2.4,
+        2.6
+      ],
+      [
+        2.4,
+        2.6
+      ],
+      [
+        2.2,
+        2.4
+      ],
+      [
+        1.8,
+        2.2
+      ],
+      [
+        1.8,
+        2.2
+      ],
+      [
+        1.6,
+        2.0
+      ],
+      [
+        2.0,
+        0.0
+      ],
+      [
+        1.8,
+        2.0
+      ],
+      [
+        1.6,
+        6.9
+      ],
+      [
+        1.6,
+        2.0
+      ],
+      [
+        1.6,
+        1.8
+      ]
+    ]
+  },
+  "insights": {
+    "method": "sportiq-insights 1.0.0",
+    "value": [
+      {
+        "kind": "more_running",
+        "team_cluster": "team_b",
+        "running": 5,
+        "measured": 6,
+        "other_running": 0,
+        "other_measured": 9,
+        "timestamp_seconds": 16.2,
+        "shot_id": "shot_003"
+      }
+    ],
+    "running_or_not_right": "1750 of 1753 (person, picture) pairs whose true pace is more than 1.5 km/h from the limit",
+    "running_or_not_right_near_the_limit": "240 of 289",
+    "pair_said_within_m": null,
+    "pair_really_within_m": null
+  },
+  "moments": {
+    "method": "sportiq-moments 1.1.0",
+    "numbers": [
+      {
+        "kit": "team_a",
+        "kind": "running_together",
+        "at_least": 4,
+        "true": 5
+      },
+      {
+        "kit": "team_a",
+        "kind": "in_penalty_area",
+        "at_least": 2,
+        "true": 3
+      },
+      {
+        "kit": "team_a",
+        "kind": "in_end_third",
+        "at_least": 7,
+        "true": 8
+      },
+      {
+        "kit": "team_b",
+        "kind": "running_together",
+        "at_least": 5,
+        "true": 6
+      },
+      {
+        "kit": "team_b",
+        "kind": "in_penalty_area",
+        "at_least": 3,
+        "true": 4
+      },
+      {
+        "kit": "team_b",
+        "kind": "in_end_third",
+        "at_least": 8,
+        "true": 8
+      }
+    ],
+    "not_larger_than_the_true_number": "6 of 6"
   },
   "runs_view_render": {
     "status": "rendered",
-    "renderer": "sportiq-runs-view 1.0.0",
+    "renderer": "sportiq-runs-view 1.1.0",
     "codec": "VP80",
     "fps": 12.5,
     "frames": 413
@@ -107,9 +230,9 @@
     "coverage_ratio": 0.825
   },
   "runtime": {
-    "seconds": 103.48,
+    "seconds": 198.36,
     "source_seconds": 40.0,
-    "seconds_per_source_minute": 155.22,
+    "seconds_per_source_minute": 297.54,
     "includes": "analysis + broadcast-view and runs-view rendering (VP8 encoding dominates the render)",
     "machine": "Intel64 Family 6 Model 197 Stepping 2, GenuineIntel \u00b7 Windows 11 \u00b7 Python 3.12.10"
   }

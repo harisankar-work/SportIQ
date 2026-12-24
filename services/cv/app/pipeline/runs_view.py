@@ -18,11 +18,12 @@ import numpy as np
 
 from .annotation import AnnotatedVideoWriter
 from .broadcast import FONT, INK, LIME, MAX_GAP_S, NEUTRAL, WHITE, ShotCamera, build_timelines, pill, team_palette, text_colour_for
+from .moments import MIN_COUNT, count_timelines
 from .pitch_calibration import PITCH_LENGTH_M as PL, PITCH_WIDTH_M as PW
-from .runs import MAX_STEP_MPS, WINDOW_S
+from .runs import MAX_STEP_MPS, WINDOW_S, usable_shots
 from .sampling import sample_frames
 
-RENDER_VERSION = "1.0.0"
+RENDER_VERSION = "1.1.0"  # 1.1.0 adds the metres of a run and the live "at least" numbers
 WORKERS = max(1, min(4, (os.cpu_count() or 2) - 1))
 GRID_S = 0.04
 SMOOTH_S = 0.24  # paths are averaged this far to each side, so detector jitter doesn't draw a zigzag
@@ -112,6 +113,22 @@ class RunsRenderer:
         self.timelines = build_timelines(results["tracks"])
         self.paths = build_paths(results["tracks"])
         self.runs = {r["track_id"]: r for r in ((results.get("metrics") or {}).get("runs") or {}).get("value") or []}
+        fps = float((results.get("analysis") or {}).get("sample_fps") or 0)
+        self.counts = count_timelines(results["tracks"], usable_shots(self.shots, fps)[0], source_size, fps) if fps else {}
+
+    def counts_at(self, shot_id: str, t: float) -> list[tuple[str, str]]:
+        """(kit, words) for the numbers at the analysed picture nearest to t; only kits with something to say."""
+        rows = []
+        for team in ("team_a", "team_b"):
+            words = []
+            for kind, what in (("running_together", "running"), ("in_penalty_area", "in the box")):
+                series = (self.counts.get((team, shot_id)) or {}).get(kind) or []
+                near = min(series, key=lambda c: abs(c[0] - t), default=None)
+                if near and abs(near[0] - t) <= MAX_GAP_S / 2 and near[1] >= MIN_COUNT:
+                    words.append(f"{near[1]}+ {what}")
+            if words:
+                rows.append((team, "   ".join(words)))
+        return rows
 
     def camera_at(self, t: float):
         """(shot id, output pixels <- pitch) or None where the shot has no calibration at this moment."""
@@ -171,7 +188,7 @@ class RunsRenderer:
             stroke(project(path.xy[i] + ring), c, 2.6 * px, 1.0, True)
             run = self.runs.get(path.track_id)
             if run and run["start_seconds"] <= t <= run["end_seconds"] + LABEL_AFTER_S:
-                labels.append((project(path.xy[i:i + 1])[0], f"{run['speed_kmh']} km/h", c))
+                labels.append((project(path.xy[i:i + 1])[0], f"{run['speed_kmh']} km/h" + (f"  {run['moved_m']} m" if run.get("moved_m") else ""), c))
         small = (max(1, w // 4), max(1, h // 4))
         glow = cv2.resize(colour * cover[..., None], small, interpolation=cv2.INTER_AREA)
         glow = cv2.resize(cv2.GaussianBlur(glow, (0, 0), 1.6 * px), (w, h), interpolation=cv2.INTER_LINEAR)
@@ -179,11 +196,17 @@ class RunsRenderer:
         out = (out + glow * 0.9 * ground) * (1 - paint) + colour * paint
         out = np.clip(out, 0, 255).astype(np.uint8)
         if strength > 0.6:
-            for (x, y), text, c in labels:
-                pill(out, text, x, y + 34 * px, c, text_colour_for(c), scale=0.55 * px,
+            taken: list[tuple[float, float, float]] = []  # centre, half width and bottom of the labels already drawn
+            for (x, y), text, c in sorted(labels, key=lambda label: label[0][1]):
+                half, y = cv2.getTextSize(text, FONT, 0.55 * px, 1)[0][0] / 2 + 6 * px, y + 34 * px
+                for x0, half0, y0 in taken:  # top to bottom, so a label only has to move down
+                    if abs(x - x0) < half + half0 and abs(y - y0) < 27 * px:
+                        y = y0 + 27 * px
+                taken.append((x, half, y))
+                pill(out, text, x, y, c, text_colour_for(c), scale=0.55 * px,
                      thick=max(1, int(round(px))), pad=int(5 * px), pointer=False)
         if hud:
-            self._hud(out)
+            self._hud(out, self.counts_at(shot_id, t))
         return out
 
     def _outline(self, G: np.ndarray) -> np.ndarray:
@@ -197,12 +220,19 @@ class RunsRenderer:
         front = q[:, 2] * ahead > 0
         return q[front, :2] / q[front, 2:3] if front.sum() >= 3 else np.zeros((3, 2))
 
-    def _hud(self, out: np.ndarray) -> None:
+    def _hud(self, out: np.ndarray, counts: list[tuple[str, str]] = ()) -> None:
         text = f"RUNS VIEW   speeds are averages over {WINDOW_S} s" if self.runs else "RUNS VIEW"
         (tw, _), _ = cv2.getTextSize(text, FONT, 0.5, 1)
         cv2.rectangle(out, (22, 22), (22 + tw + 28, 54), INK, -1)
         cv2.rectangle(out, (22, 22), (28, 54), LIME, -1)
         cv2.putText(out, text, (38, 43), FONT, 0.5, WHITE, 1, cv2.LINE_AA)
+        for i, (team, words) in enumerate(counts):
+            y = 60 + 32 * i
+            words = f"KIT {team[-1].upper()}   {words}"
+            (tw, _), _ = cv2.getTextSize(words, FONT, 0.5, 1)
+            cv2.rectangle(out, (22, y), (22 + tw + 28, y + 28), INK, -1)
+            cv2.rectangle(out, (22, y), (28, y + 28), self.palette.get(team, NEUTRAL), -1)
+            cv2.putText(out, words, (38, y + 19), FONT, 0.5, WHITE, 1, cv2.LINE_AA)
 
 
 def render_runs(source: Path, out_dir: Path, results: dict, team_colours: dict | None, cameras: dict[str, ShotCamera],

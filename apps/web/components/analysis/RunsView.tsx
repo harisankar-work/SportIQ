@@ -1,15 +1,17 @@
 "use client";
 
 import { apiUrl, fmtSeconds, type Results } from "@/lib/api";
-import { noRunsText, runLabel, runsFrom } from "@/lib/runs";
+import { insightsFrom, noRunsText, runDetails, runLabel, runMore, runsFrom, teamMoments } from "@/lib/runs";
 import { Card, InfoTip, SectionTitle } from "../ui";
 
-/** The runs painted on the grass, and the speeds that could be measured (Amendment 23). Calibrated shots only. */
-export function RunsView({ results, onCalibrate, onSeek }: { results: Results; onCalibrate: () => void; onSeek: (t: number, trackId: string) => void }) {
+/** The runs painted on the grass, and the speeds that could be measured (Amendments 23 to 26). Calibrated shots only. */
+export function RunsView({ results, onCalibrate, onSeek }: { results: Results; onCalibrate: () => void; onSeek: (t: number, trackId?: string) => void }) {
   const metric = results.metrics.runs;
   if (!metric) return null; // an analysis from before this feature
   const video = apiUrl(results.artifacts.runs_view_url);
   const runs = runsFrom(metric);
+  const moments = teamMoments(results.metrics.moments);
+  const insights = insightsFrom(results.metrics.insights);
   const failed = results.runs_view?.status === "failed" || results.runs_view?.status === "writer_unavailable";
   const needsPitch = ["requires_pitch_calibration", "requires_checked_calibration", "requires_closer_calibration"].includes(metric.status ?? "");
 
@@ -34,8 +36,10 @@ export function RunsView({ results, onCalibrate, onSeek }: { results: Results; o
                 <span>
                   {runLabel(r)}
                   <span className="block text-xs text-muted">from {fmtSeconds(r.start_seconds)}</span>
+                  {runDetails(r) && <span className="block text-xs text-muted">{runDetails(r)}</span>}
+                  {runMore(r) && <span className="block text-xs text-muted">{runMore(r)}</span>}
                 </span>
-                <span className="tabular font-semibold">{r.speed_kmh} km/h</span>
+                <span className="tabular shrink-0 font-semibold">{r.speed_kmh} km/h</span>
               </button>
             </li>
           ))}
@@ -47,6 +51,41 @@ export function RunsView({ results, onCalibrate, onSeek }: { results: Results; o
         <p className="mt-3 text-xs text-muted">
           Averages over 1.6 seconds, one per track segment. One player can have several segments. People SportIQ missed have no ring and no speed.
         </p>
+      )}
+      {insights.length > 0 && (
+        <div className="mt-4">
+          <h3 className="mb-2 text-sm font-semibold">What stands out</h3>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {insights.map((i) => (
+              <li key={i.text}>
+                <button type="button" onClick={() => onSeek(i.timestamp_seconds)} className="h-full w-full rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-lime">
+                  {i.text}
+                  <span className="block text-xs text-muted">
+                    {i.detail} From {fmtSeconds(i.timestamp_seconds)}.
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {moments.length > 0 && (
+        <div className="mt-4">
+          <h3 className="mb-2 text-sm font-semibold">Busiest moments</h3>
+          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {moments.map((m) => (
+              <li key={m.kit + m.text}>
+                <button type="button" onClick={() => onSeek(m.timestamp_seconds)} className="w-full rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-lime">
+                  {m.text}
+                  <span className="block text-xs text-muted">
+                    {m.kit}, at {fmtSeconds(m.timestamp_seconds)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-muted">Counted from the people SportIQ followed. Anyone it missed would make the real number higher.</p>
+        </div>
       )}
       {needsPitch && (
         <button type="button" onClick={onCalibrate} className="no-print mt-3 rounded-lg border border-line px-3 py-1.5 text-sm hover:border-lime">

@@ -151,7 +151,7 @@ Clip (generator v2.0): 40 s, 1280×720, 25 fps, 7 shots. A regulation pitch is r
 | Pitch projection | Median / 90th percentile / max error of projected footpoints | 0.26 m / 1.58 m / 1.72 m (2,593 observations, 4 calibrated shots, 0 lost camera frames) |
 | Running speeds (Amendment 23) | Median / largest error against the known speed | 0.3 km/h / 1.5 km/h (14 runs, each on one player throughout) |
 | Coverage | Usable footage | 82.5% (cutaways excluded) |
-| Runtime | Wall time · per source minute | 103.5 s · 155 s/min, now with the runs view video as well, and measured while another video was being rendered. The run before it, without the runs view, took 52.1 s. Earlier runs on this machine took 34–104 s. Tracker 0.4.0 adds under 0.03 s a picture to measure the camera's movement. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
+| Runtime | Wall time · per source minute | 128.6 s · 193 s/min, with the runs view video and while another video was being rendered; two earlier runs of the same day took 92.0 s and 103.5 s. Without the runs view it took 52.1 s. Earlier runs on this machine took 34–104 s. Tracker 0.4.0 adds under 0.03 s a picture to measure the camera's movement. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
 
 **YOLOX-S on the synthetic clip** (`evaluate_synthetic.py --detector yolox` → `docs/evaluation_synthetic_yolox.json`): precision / recall / F1 0.996 / 0.704 / 0.825, MOTA / IDF1 0.696 / 0.800, 14 ID switches, 31 of 60 identities mostly tracked and 16 mostly lost, no shirt numbers. The players here are flat drawn shapes; YOLOX, trained on photographs, finds most of them in the wide shots but none of the larger figures in the medium shots, which is also where every readable number is. This says nothing about real footage in either direction; it shows that the decoder, the pitch filter and the rest of the pipeline run end to end. Runtime 134.7 s against 74.9 s with the blob detector, both including the overlay video.
 
@@ -349,7 +349,7 @@ A first check of pitch calibration on real footage: one clip (World Cup, 21.8 s,
 
 ## Running speeds on real footage (24 Dec 2026)
 
-A first check of `metrics.runs` (method `sportiq-runs 1.0.0`): the World Cup clip and calibration of the section above. SportIQ reported seven runs, from 16 to 25 km/h, all by one team after its goal.
+A first check of `metrics.runs` (method `sportiq-runs 1.0.0`; 1.1.0 measures speeds the same way and gave the same seven): the World Cup clip and calibration of the section above. SportIQ reported seven runs, from 16 to 25 km/h, all by the team that scored. Six are after the goal; the 18 km/h one starts as the penalty is taken. (This section first said all seven were after the goal, which was wrong.)
 
 **Method.** `scripts/run_speed_test.py` measures each reported run again in the same pictures. The painted lines are found again in every picture instead of using the calibration SportIQ carried along, and the feet come from cutting the person out of the grass by colour instead of using SportIQ's box. All seven runs were also looked at picture by picture: each stays on one person.
 
@@ -365,6 +365,59 @@ The largest is a run shown as 18 km/h and measured again at 19.7. The referee cr
 **Against a known speed.** Only the synthetic clip has one, because its players move along known paths. There 14 runs were reported, with a median error of 0.3 km/h and a largest of 1.5 (`scripts/evaluate_synthetic.py`). The players are drawn, so this checks the calculation and not how it copes with real footage.
 
 **What this leaves out.** It is one real clip with one calibration. Both measurements use the same pictures and assume the same 105 × 68 m pitch, so this checks the method and is not a comparison with a known speed. It says nothing about runs SportIQ left out: 19 segments never ran, 9 were too short and 2 had no usable position.
+
+## Details of runs and "at least" numbers (24 Dec 2026)
+
+Amendment 24, on the same World Cup clip and calibration, and on the synthetic clip where every position is known.
+
+| Number | World Cup clip | Synthetic clip (true positions known) |
+|---|---|---|
+| Metres in a run | 4 of 7 runs could be measured again from first to last picture: at most 0.4 m apart | 14 runs: at most 1.1 m off |
+| "An opponent was within N m" | Not measured again | True at 203 of 203 positions |
+| "At least N running" and "in one penalty area" | Yellow 5 and 5, red 4 in the box | 4 of 4 numbers no larger than the true one |
+
+**What was looked at by eye.** The pictures behind the World Cup numbers: five different yellow players running at 15.0 s, at least five yellow in the box at 13.8 s and four red at 14.6 s. More were there than were counted, as intended. `scripts/run_speed_test.py` saves these pictures in `data/run_speed/`.
+
+**Found while checking, and changed.**
+
+- The opponent's distance was first only rounded up to the next metre. That was true for 10 of the 14 synthetic runs, and at 303 of 503 tracked positions, because a position there can be 1.6 m off. Room for that error was added from the figure already in this file (90th percentile of the pitch projection), not chosen to fit these runs. None of the 14 runs starts near enough to an opponent to test it, so it was tested at every tracked position.
+- A third number, people close together, was removed. At 5.6 s it said four red players, but one of the boxes also covered a yellow one.
+- People on the line of the penalty area no longer count as inside it. This lowered red's number from 5 to 4.
+
+**What this leaves out.** One real clip, whose pictures were looked at during development and not by an independent person. Kits put in the wrong group can still make an "at least" number too large; this clip is too short to say how often. The synthetic players are drawn and have clearly different kits.
+
+## Distance to the goal, how long a run lasted, and the end thirds (24 Dec 2026)
+
+Amendment 25, checked in the same two places as the section above (`sportiq-runs 1.2.0`, `sportiq-moments 1.1.0`). The seven speeds did not change.
+
+| Number | World Cup clip | Synthetic clip (true positions known) |
+|---|---|---|
+| Metres to the goal | 4 of 7 runs could be measured again at both ends: all 8 distances within 1 m | 14 runs: at most 1 m off |
+| "Kept running for at least N s" | 41 of 41 stretches of 1.6 s were also a run in the second measurement (6 of 7 runs) | 13 of 14 no longer than the true time |
+| "At least N in the third nearest one goal" | Red 8, yellow 7 | 2 of 2 numbers no larger than the true one |
+
+**The one that was too long.** A drawn player ran at 13.5 to 14.5 km/h, right at the 14.4 km/h where a run starts. SportIQ measured 15 km/h, inside the 1.5 km/h error already listed, and so gave 2.0 s to somebody who was mostly just under the limit. No rule was changed because of it.
+
+**What was looked at by eye.** The people counted in the third, marked on the picture: eight different red players at 14.6 s and seven different yellow players at 17.2 s, all in the right kit.
+
+**What was tried and dropped.** How many opponents a runner got goal-side of: of three reported, two could be measured again and one was confirmed. The synthetic clip has no such case.
+
+**What this leaves out.** The same as above: one real clip and one calibration, looked at during development.
+
+## Insights from the runs (24 Dec 2026)
+
+Amendment 26, `sportiq-insights 1.0.0`, on the same two clips.
+
+| Insight | World Cup clip | Synthetic clip (true positions known) |
+|---|---|---|
+| Running or not, person by person | 13 people counted at 14.8 s; 10 could be measured again and all 10 agreed | 1,750 of 1,753 right when the true pace was more than 1.5 km/h from the 14.4 km/h limit |
+| The same, close to the limit | Two of the ten were within 1.5 km/h of it (14.0 and 14.6) | 240 of 289 right |
+| Two stayed within N m | Said 7 m; at most 4.1 m apart in the 8 of 10 pictures that could be measured again | No pair near enough to test |
+| Towards the goal, ended in the box | 6 of 7 and 4 of 7, from the distances and areas checked above | Not reported: neither was most of the runs |
+
+So "5 of 7 were running" can be one off when somebody moves at about 14 km/h. The contrast on the World Cup clip, 5 of 7 against 0 of 6, is much larger than that: the red players who could be measured again moved at 3 to 6 km/h.
+
+**What this leaves out.** One real clip and one calibration, looked at during development. A person in the wrong kit would count for the wrong side.
 
 ## Kit grouping: per-shot pairs need most of the footage (23 Dec 2026)
 
