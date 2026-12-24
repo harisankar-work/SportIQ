@@ -7,6 +7,7 @@
 | Synthetic clip (OpenCV-rendered, with ground truth) | ✅ Automated: `scripts/evaluate_synthetic.py` → `docs/evaluation_synthetic.json` |
 | Held-out **real** broadcast footage: detection | ✅ First result, small set: 28 frames from 3 matches, precision 0.879, recall 0.897 (`scripts/accuracy_test.py` → `docs/evaluation_real_detection.json`, below) |
 | Held-out real footage: following a person (identity recall) | ⚠️ Small set, scored twice: 32 people in nine 5-second pieces from 3 matches, identity recall 0.594 with tracker 0.3.0 and 0.735 with 0.4.0 (`scripts/tracking_test.py` → `docs/evaluation_real_tracking.json`, below) |
+| Held-out real footage: a larger picture for the detector (Amendment 28) | ❌ Tried once, not made the default: recall 0.897 → 0.917, precision 0.879 → 0.846, identity recall 0.735 → 0.787, about twice the detection time (`docs/evaluation_real_larger_picture.json`, below) |
 | Held-out real footage: full tracking metrics (HOTA/IDF1/MOTA) | ❌ Not yet: needs everyone labelled in every frame (e.g. SoccerNet-Tracking, subject to its terms) |
 | Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
@@ -225,6 +226,39 @@ Across the whole Nafta clip, crop montages (one crop per segment) were labelled 
 Shirt numbers, hand-checked against crops: reader 0.1.0 after the lone-"1" rule reported 3 numbers, 1 correct (Benzema's 9). Reader 0.2.0 with detector 0.4.0 reports 4, all correct: Ronaldo's 7, Benzema's 9 and a 23 for Real Madrid, and 18 on the Nafta clip. Four reads is far too few to call the reader reliable. The originals are still verified against Commons' checksums. The hand checks themselves are not automated.
 
 **Re-encoding changes results.** A rebuilt Real Madrid–Juventus clip had the same 5,255 frames but pixels 2–7 levels off on average, and the detector kept 129 stable tracks instead of 170. The per-shot kit vote then flipped: only the ceremony shot and the kick-off shot resolved, they disagreed, and the clearer ceremony pair (white bibs) was used as the team kits. Amendment 6 makes this case abstain: re-analysing the same file, both shots are marked `conflicting`, every kit is `unresolved` and the limitation explains why; the shirt number (9) is unchanged. The World Cup and Ronaldo clips gave identical results after rebuilding. Small encoding differences moving a result this much is itself a finding: kit grouping on this footage is fragile.
+
+## A larger picture for people who stand close together (24 Dec 2026)
+
+A trial (Amendment 28) that was **not** made the default. YOLOX saw a picture 1.5 times larger (`SPORTIQ_YOLOX_SCALE=1.125` instead of 0.75) and the tracker was unchanged. It was developed on the three demo clips only, and then scored once on the held-out matches with the code frozen (`docs/evaluation_real_larger_picture.json`).
+
+| Held-out matches | Default (0.75) | Larger picture (1.125) |
+|---|---|---|
+| People found, of 252 | 226 | 231 |
+| Wrong boxes | 31 | 42 |
+| Precision | 0.879 | 0.846 |
+| Recall | 0.897 | 0.917 |
+| F1 | 0.888 | 0.880 |
+| Identity recall (32 people) | 0.735 (95% range 0.609 to 0.874) | 0.787 (0.677 to 0.897) |
+| Times a followed person changed segment | 28 | 27 |
+| Segments that held several of the followed people | 0 | 2 |
+
+It finds a few more people and adds more wrong boxes than that. Following is better, but the ranges overlap almost completely. These matches have now been used for three tracking scores and two detection scores, so new matches are needed for a next headline number.
+
+On the demo clips it had looked clearly better. These are hand checks and counts, not accuracy:
+
+| Development clip | Default | Larger picture |
+|---|---|---|
+| World Cup: time followed, all steady segments | 266 s | 315 s |
+| World Cup: yellow players followed at a time, 4 to 11 s | 1.9 | 3.5 |
+| World Cup: maroon players followed at a time, 4 to 11 s | 6.7 | 6.0 |
+| NK Nafta (26 s of it): time followed | 306 s | 311 s |
+| Real Madrid–Juventus: time followed | 1,207 s | 1,659 s |
+| Real Madrid–Juventus line-up at 112.4 s: white players in a box | 2 | 10 |
+| Median detector time per picture | 0.47 s | 1.00 s |
+
+Part of the gain on Real Madrid–Juventus is ceremony volunteers and stewards, not players. Feeding the detector the full 1920-px source at the same size gave about the same as enlarging the 1280-px frame (252 and 256 boxes on 20 frames; 234 by default). The running-speed test with the larger picture reported 8 runs. Seven could be measured again, all within 1.8 km/h (1.7 km/h by default).
+
+**Kit groups.** The larger picture also finds more officials and staff, and the kit groups stopped resolving on two of the three clips. Both causes were gaps in the rules for crowded shots, closed in Amendment 28. With the larger picture all three clips resolve again; at the default setting they group as they did before.
 
 ## Learned detector (YOLOX-S) on the demo clips (23 Dec 2026)
 

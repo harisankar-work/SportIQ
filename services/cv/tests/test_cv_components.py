@@ -531,6 +531,67 @@ def test_team_with_a_goalkeeper_in_a_third_colour_is_not_a_crowd():
     assert calm.status == "resolved" and calm.third_colour == {}
 
 
+def test_officials_counted_with_a_kit_are_not_a_crowd():
+    # Amendment 28: ten maroon players, the referee and two assistants in black. Mixed with grass, black is nearest
+    # to maroon, so that group reaches 13 on screen. Their own shirts (shirt_core) are clearly not maroon.
+    from types import SimpleNamespace
+    from app.pipeline.runner import _group_kits
+    rng = np.random.default_rng(5)
+    made = {}
+    def add(tid, centre, shirt):
+        obs = [SimpleNamespace(timestamp_seconds=i / 5) for i in range(10)]
+        made[tid] = (SimpleNamespace(track_id=tid, shot_id="play", observations=obs),
+                     [np.array(centre, np.float32) + rng.normal(0, 2, 3) for _ in range(4)],
+                     [np.array(shirt, np.float32) + rng.normal(0, 2, 3) for _ in range(4)])
+    for i in range(10):
+        add(f"m{i}", (155, 121, 168), (120, 138, 164))
+        add(f"y{i}", (230, 101, 206), (232, 104, 210))
+    for i in range(3):
+        add(f"ref{i}", (140, 115, 160), (66, 106, 157))
+    tracks, feats, shirts = [m[0] for m in made.values()], {k: m[1] for k, m in made.items()}, {k: m[2] for k, m in made.items()}
+    without = _group_kits(tracks, feats, {"play": "good"}, 5.0)
+    assert without.status != "resolved" and set(without.crowded_shots) == {"play"}
+    team = _group_kits(tracks, feats, {"play": "good"}, 5.0, None, shirts)
+    groups = {tid: lab for tid, (lab, _) in team.assignments.items()}
+    assert team.status == "resolved" and team.crowded_shots == {} and team.odd_shirts == {"team_a": 3}
+    assert {groups[f"ref{i}"] for i in range(3)} == {"unresolved"}
+    assert {groups[f"m{i}"] for i in range(10)} == {"team_a"} and {groups[f"y{i}"] for i in range(10)} == {"team_b"}
+    # Fourteen people who all wear the kit are still a crowd.
+    for i in range(4):
+        add(f"x{i}", (155, 121, 168), (120, 138, 164))
+    crowd = _group_kits([m[0] for m in made.values()], {k: m[1] for k, m in made.items()}, {"play": "good"}, 5.0, None,
+                        {k: m[2] for k, m in made.items()})
+    assert crowd.status != "resolved" and set(crowd.crowded_shots) == {"play"}
+
+
+def test_a_ceremony_that_blurs_the_kits_is_set_aside():
+    # Amendment 28: volunteers in grey and staff in dark suits keep the whole clip from
+    # grouping. On its own their shot is a crowd, and without it the kits are clear.
+    from types import SimpleNamespace
+    from app.pipeline.runner import _cluster_kits, _group_kits
+    rng = np.random.default_rng(11)
+    def track(tid, shot, centre, spread=1.5, at=0.0):
+        obs = [SimpleNamespace(timestamp_seconds=at + i / 5) for i in range(10)]
+        base = np.array(centre, np.float32) + rng.normal(0, spread, 3)
+        return SimpleNamespace(track_id=tid, shot_id=shot, observations=obs), [base + rng.normal(0, 1, 3) for _ in range(4)]
+    play = [track(f"w{i}", "play", (205, 122, 140), at=20) for i in range(8)] + [track(f"o{i}", "play", (170, 135, 170), at=20) for i in range(8)]
+    ceremony = [track(f"c{i}", "ceremony", (150, 128, 130) if i < 18 else (90, 128, 130)) for i in range(26)]
+    tracks, feats = [t for t, _ in play + ceremony], {t.track_id: f for t, f in play + ceremony}
+    quality = {"play": "good", "ceremony": "good"}
+    assert _cluster_kits(tracks, feats).status == "unresolved"
+    team = _group_kits(tracks, feats, quality, 5.0)
+    groups = {tid: lab for tid, (lab, _) in team.assignments.items()}
+    assert team.status == "resolved" and set(team.crowded_shots) == {"ceremony"}
+    assert {groups[f"c{i}"] for i in range(26)} == {"unresolved"}
+    assert len({groups[f"w{i}"] for i in range(8)}) == len({groups[f"o{i}"] for i in range(8)}) == 1
+    assert groups["w0"] != groups["o0"] and "unresolved" not in {groups["w0"], groups["o0"]}
+    # Both shots are crowds, so nothing is left to group: the first answer stands, with its own reason.
+    more = [track(f"x{i}", "play", (205, 122, 140), at=20) for i in range(5)]
+    tracks, feats = tracks + [t for t, _ in more], feats | {t.track_id: f for t, f in more}
+    first, both = _cluster_kits(tracks, feats), _group_kits(tracks, feats, quality, 5.0)
+    assert both.status == first.status == "unresolved" and both.reason == first.reason and both.crowded_shots == {}
+
+
 def _grouped(kit, colours):
     """A resolved grouping that put every given shirt colour in ``kit``, with its shirts and time on screen."""
     from app.pipeline.team_clustering import TeamResult

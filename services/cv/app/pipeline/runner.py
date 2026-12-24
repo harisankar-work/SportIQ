@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import csv
 import time
 from collections import defaultdict, deque
@@ -94,7 +95,8 @@ CROWD_ROUNDS = 3
 
 
 def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], quality_by_shot: dict[str, str],
-                sample_fps: float, kit_samples: dict[str, list[np.ndarray]] | None = None) -> TeamResult:
+                sample_fps: float, kit_samples: dict[str, list[np.ndarray]] | None = None,
+                shirts: dict[str, list[np.ndarray]] | None = None) -> TeamResult:
     """Kit grouping of the stable tracks in usable shots.
 
     A shot where one kit group has more people on screen at once than a team fields is not match play (a
@@ -103,12 +105,18 @@ def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], qual
 
     Before a shot is set aside, a second look checks whether the crowd is a team plus people in a third shirt colour
     (a goalkeeper, officials) who were nearest to its kit: if leaving those out clears the shot, it is match play.
+    A third look (Amendment 28) does the same with the people whose own shirt is far from that kit (``shirts``,
+    team_clustering.set_aside_odd_shirts), such as a referee in black counted with a maroon team.
+
+    When the clip does not group at all, the crowd itself may be the reason: shots that are a crowd on their own are
+    set aside and the rest is grouped once more. Without a result from that, the first answer stands.
     """
     eligible_tracks = [t for t in stable_tracks if quality_by_shot.get(t.shot_id) != "unusable"]
     appearances = {t.track_id: (t.shot_id, [o.timestamp_seconds for o in t.observations]) for t in eligible_tracks}
     min_frames = max(2, round(TC.CROWD_MIN_SECONDS * sample_fps))
     set_aside: set[str] = set()
     crowded_shots: dict[str, dict] = {}
+    ungrouped: TeamResult | None = None
     for _ in range(CROWD_ROUNDS):
         team = _cluster_kits([t for t in eligible_tracks if t.track_id not in set_aside], features, kit_samples)
         crowded = TC.crowded_kit_groups(team.assignments, appearances, min_frames)
@@ -117,18 +125,34 @@ def _group_kits(stable_tracks: list, features: dict[str, list[np.ndarray]], qual
             second = cluster_teams({t.track_id: features.get(t.track_id, []) for t in left},
                                    presence={t.track_id: float(len(t.observations)) for t in left},
                                    try_third_colour=True)
+            looks = [team]
             if second.third_colour:
+                looks = [second, team]
                 still = TC.crowded_kit_groups(second.assignments, appearances, min_frames)
                 if {shot_id for shot_id, _ in still} < {shot_id for shot_id, _ in crowded}:
                     team, crowded = second, still
+            for look in looks if crowded and shirts else []:
+                look = copy.deepcopy(look)
+                TC.set_aside_odd_shirts(look, shirts, {t.track_id: float(len(t.observations)) for t in left})
+                still = TC.crowded_kit_groups(look.assignments, appearances, min_frames)
+                if {shot_id for shot_id, _ in still} < {shot_id for shot_id, _ in crowded}:
+                    team, crowded = look, still
+                    break
+        if team.status == "unresolved" and not set_aside and kit_samples is None:
+            ungrouped = team
+            for shot_id in sorted({t.shot_id for t in eligible_tracks}):
+                own = cluster_teams({t.track_id: features.get(t.track_id, []) for t in eligible_tracks if t.shot_id == shot_id})
+                crowded |= TC.crowded_kit_groups(own.assignments, appearances, min_frames)
         crowded_ids = {shot_id for shot_id, _ in crowded}
-        newly = {tid for tid in team.assignments if appearances[tid][0] in crowded_ids}
+        newly = {t.track_id for t in eligible_tracks if t.shot_id in crowded_ids} - set_aside
         if not newly:
             break
         set_aside |= newly
         for (shot_id, _), info in crowded.items():
             prev = crowded_shots.get(shot_id, {"max_on_screen": 0, "frames_over_limit": 0})
             crowded_shots[shot_id] = {k: max(prev[k], info[k]) for k in prev}
+    if ungrouped is not None and team.status != "resolved":
+        return ungrouped
     if set_aside:
         if len(set_aside) == len(eligible_tracks):  # nothing left to group: say why, not "0 tracks had clear crops"
             team.reason = (
@@ -331,10 +355,14 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     # group again below with the pieces (pipeline/kit_changes.py). Only within a track, never across cuts.
     kit_splits: dict[str, tuple[list[int], list[str]]] = {}
     kit_samples = TC.picked_kit_samples(list(picks_seen.values()), all_tracks, colours) if kit_picks else None
+
+    def shirts_of(of: list) -> dict[str, list[np.ndarray]]:
+        return {t.track_id: [c for _, c in shirts.get(t.track_id, []) if c is not None] for t in of}
+
     if enable_team:
         centres = KC.centres_if_resolved(_group_kits(
             [t for t in tracks if len(t.observations) >= M.MIN_TRACK_OBSERVATIONS], features, quality_by_shot,
-            sample_fps, kit_samples))
+            sample_fps, kit_samples, shirts_of(tracks)))
         if centres is not None:
             tracks, kit_splits = KC.split_tracks_at_kit_changes(
                 tracks, colours, centres, max(3, round(KC.MIN_PIECE_SECONDS * sample_fps)),
@@ -426,10 +454,9 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
     # ---------- team grouping ----------
     kit_paint = None  # kit colours for the rendered videos
     if enable_team:
-        team = _group_kits(stable, features, quality_by_shot, sample_fps,
-                           kit_samples)
-        shirt_colours = {t.track_id: [c for _, c in shirts.get(t.track_id, []) if c is not None] for t in stable}
-        if kit_samples is None:  # picked kits are the user's decision
+        shirt_colours = shirts_of(stable)
+        team = _group_kits(stable, features, quality_by_shot, sample_fps, kit_samples, shirt_colours)
+        if kit_samples is None and not team.odd_shirts:  # picked kits are the user's decision; never taken out twice
             TC.set_aside_odd_shirts(team, shirt_colours, {t.track_id: float(len(t.observations)) for t in stable})
         if team.status == "resolved":
             kit_paint = {**team.cluster_colors_bgr, **TC.shirt_colours_bgr(team, shirt_colours)}
@@ -730,6 +757,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             },
             "jersey_number_reader": f"{JN.READER_NAME} {JN.READER_VERSION}" if enable_numbers else None,
             "analysis_width": settings.analysis_width,
+            "yolox_scale": getattr(detector, "scale", None),  # how large a picture YOLOX sees (Amendment 28)
             "sampled_frames": sampled,
             "raw_detections": raw_detection_count,
             "processing_seconds": round(time.perf_counter() - t0, 2),
