@@ -1,7 +1,7 @@
 // Run with: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { insightsFrom, noRunsText, runDetails, runLabel, runMore, runsFrom, teamMoments, type Run } from "../lib/runs.ts";
+import { afterMarker, insightsFrom, noRunsText, runDetails, runLabel, runMore, runsFrom, teamMoments, type Run } from "../lib/runs.ts";
 
 const run = (over: Partial<Run> = {}): Run => ({
   track_id: "shot_001_track_07", shot_id: "shot_001", team_cluster: "team_b", start_seconds: 1, end_seconds: 2.6, speed_kmh: 21, scatter_m: 0.1, ...over,
@@ -73,6 +73,28 @@ test("a long run is worded at least, and doesn't claim to be the longest of ever
   assert.equal(i.text, "One from Kit B kept running for at least 4.6 s.");
   assert.match(i.detail, /Others may have run for longer/);
   assert.equal(i.timestamp_seconds, 17);
+});
+
+test("after a marker: the most seen in the next three seconds of the same shot", () => {
+  const shots = [{ shot_id: "shot_001", start_seconds: 0, end_seconds: 12 }, { shot_id: "shot_002", start_seconds: 12, end_seconds: 30 }];
+  const metric = {
+    value: null,
+    over_time: [
+      { shot_id: "shot_001", team_cluster: "team_b", timestamps: [4, 6, 8, 9.5, 11], running_together: [6, 0, 3, 7, 0], in_penalty_area: [9, 2, 5, 8, 0] },
+      { shot_id: "shot_001", team_cluster: "team_a", timestamps: [6, 8], running_together: [0, 1], in_penalty_area: [4, 3] },
+    ],
+  };
+  // The 9 before the mark and the 8 after the three seconds don't count.
+  assert.deepEqual(afterMarker(metric, shots, 5.5), {
+    seconds: 3,
+    kits: [{ kit: "Kit A", text: "at least 4 in one penalty area" }, { kit: "Kit B", text: "at least 5 in one penalty area, at least 3 running at once" }],
+  });
+  assert.equal(afterMarker(metric, shots, 9.2)?.seconds, 2.8); // the shot ends first
+  assert.equal(afterMarker(metric, shots, 11.2), null); // too little of the shot is left
+  assert.equal(afterMarker(metric, shots, 10.5), null); // nobody counted is not "at least 0"
+  assert.equal(afterMarker(metric, shots, 13), null); // another shot, without numbers
+  assert.equal(afterMarker({ value: null, status: "requires_pitch_calibration" }, shots, 5.5), null);
+  assert.equal(afterMarker(undefined, shots, 5.5), null);
 });
 
 test("team moments say at least, and leave out what is missing", () => {

@@ -458,6 +458,21 @@ So "5 of 7 were running" can be one off when somebody moves at about 14 km/h. Th
 
 **What this leaves out.** One real clip and one calibration, looked at during development. A person in the wrong kit would count for the wrong side.
 
+## After a marked moment (24 Dec 2026)
+
+Amendment 29, `sportiq-moments 1.2.0`. A marker shows the largest "at least" numbers in the 3 seconds after it, so every number it could show was checked, and not only the busiest moments.
+
+| Number | Synthetic clip (true positions known) |
+|---|---|
+| At least N in one penalty area | 32 of 32 no larger than the truth |
+| At least N running at once | 59 of 61 no larger than the truth |
+
+The two that were too large are two pictures in a row, 6.2 and 6.4 s, each one person too many (4 said, 3 true). Seven people were at or above 12.9 km/h then, within 1.5 km/h of the 14.4 km/h limit or faster. So "running at once" can be one too high when people move at about that pace, as with the insights above. The six busiest moments are still all no larger than the truth.
+
+On the World Cup clip, with the penalty marked at 11 s, the page says at least 5 yellow players in one penalty area and at least 3 running at once. In the picture at 13.8 s, seven yellow players are inside the area; the five counted are all yellow players inside it. This was looked at by eye on one clip that was used during development.
+
+**Tried and left out: opponents a runner ran past.** On the World Cup clip 8 pairs crossed with less than 15 m between them sideways. Asking for a clear gap before and after (more than 2.3 m each) and at most 10 m sideways left one: a player running off after the penalty, 9.8 m to the side of an opponent. With the larger picture of Amendment 28 one was left too, but a different one.
+
 ## Kit grouping: per-shot pairs need most of the footage (23 Dec 2026)
 
 Amendment 13. **These are replays on the clips the rule was designed on, not an evaluation**: they show the rule removes the wrong pairs seen there, not how well it works elsewhere.
