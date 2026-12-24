@@ -7,6 +7,7 @@ import { api, apiUrl, errorText, fmtSeconds, type JerseyNumbersValue, type Metri
 import { Card, ErrorNote, InfoTip, QualityBadge, SectionTitle } from "../ui";
 import { AnnotatedPlayer, teamColor } from "./AnnotatedPlayer";
 import { BroadcastView } from "./BroadcastView";
+import { RunsView } from "./RunsView";
 import { MarkerBar, MarkerList } from "./EventMarkers";
 import { KitPicker } from "./KitPicker";
 import { PitchCalibrator } from "./PitchCalibrator";
@@ -22,8 +23,8 @@ import { kitLabel, loadSquads, lookupName, storageKey as squadKey, type KitKey, 
 const EXCLUDED: { key: string; label: string; why: string }[] = [
   { key: "possession_percentage", label: "Possession %", why: "Highlights skip most of the match, so possession can't be estimated." },
   { key: "pass_count", label: "Pass count", why: "Needs reliable ball tracking, which is not part of this version." },
-  { key: "distance_covered_m", label: "Distance covered", why: "Needs a validated pitch calibration and camera-motion compensation." },
-  { key: "top_speed_kmh", label: "Top speed", why: "Needs a validated pitch calibration and camera-motion compensation." },
+  { key: "distance_covered_m", label: "Distance covered", why: "A clip shows only parts of the match, so any total would be wrong." },
+  { key: "top_speed_kmh", label: "Top speed in the match", why: "A clip can miss a player's fastest moment. Runs that are in the clip are listed under Runs." },
   { key: "player_ratings", label: "Player ratings", why: "Out of scope: SportIQ doesn't score or identify people." },
 ];
 
@@ -77,6 +78,11 @@ export function Dashboard({ results }: { results: Results }) {
     setHighlight(trackId);
     document.getElementById("player")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
+
+  const openCalibrator = () => {
+    setCalibrating(true);
+    setTimeout(() => document.getElementById("calibrate")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
 
   const peak = useMemo(() => peakFromResults(m.peak_visible_tracks, results.tracks), [m.peak_visible_tracks, results.tracks]);
   const segmentsTip =
@@ -138,13 +144,8 @@ export function Dashboard({ results }: { results: Results }) {
       </header>
       {deleteError && <ErrorNote>{deleteError}</ErrorNote>}
 
-      <BroadcastView
-        results={results}
-        onCalibrate={() => {
-          setCalibrating(true);
-          setTimeout(() => document.getElementById("calibrate")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-        }}
-      />
+      <BroadcastView results={results} onCalibrate={openCalibrator} />
+      <RunsView results={results} onCalibrate={openCalibrator} onSeek={goTo} />
       <div id="calibrate" className="scroll-mt-4">
         <PitchCalibrator results={results} open={calibrating} onClose={() => setCalibrating(false)} />
       </div>

@@ -47,6 +47,7 @@ sys.path.insert(0, str(ROOT / "services" / "cv"))
 from app.config import PIPELINE_VERSION, load_settings  # noqa: E402
 from app.demo.synthetic import demo_analysis_config, ensure_demo_clip  # noqa: E402
 from app.pipeline.media import inspect_media  # noqa: E402
+from app.pipeline.runs import measure_stretch  # noqa: E402
 from app.storage.repository import Repository, new_id  # noqa: E402
 from app.worker import process_one  # noqa: E402
 
@@ -222,6 +223,19 @@ def main(detector: str = "pitch_blob") -> dict:
                 continue
             projected += 1
             pitch_err.append(float(np.linalg.norm(np.subtract(o["pitch_xy_m"], g[j]["pitch_xy_m"]))))
+    # The clip's players move along known paths, so every reported run has a true average speed.
+    boxes_at = {round(f["timestamp_seconds"], 2): f["boxes"] for f in truth["frames"]}
+    run_errors, runs_on_one_player = [], 0
+    for run in res["metrics"]["runs"]["value"] or []:
+        track = next(t for t in res["tracks"] if t["track_id"] == run["track_id"])
+        stretch = [(round(o["timestamp_seconds"], 2), o["pitch_xy_m"]) for o in track["observations"]
+                   if o["pitch_xy_m"] and run["start_seconds"] - 1e-3 <= o["timestamp_seconds"] <= run["end_seconds"] + 1e-3]
+        nearest = [min(boxes_at[t], key=lambda b: np.linalg.norm(np.subtract(b["pitch_xy_m"], xy)))["gt_id"] for t, xy in stretch]
+        who = max(set(nearest), key=nearest.count)
+        runs_on_one_player += nearest.count(who) == len(nearest)
+        path = [(t, b["pitch_xy_m"]) for t, _ in stretch for b in boxes_at[t] if b["gt_id"] == who]
+        true_kmh, _ = measure_stretch(np.array([t for t, _ in path]), np.array([p for _, p in path], float))
+        run_errors.append(abs(run["speed_kmh"] - true_kmh))
     calibrated_shots = [s for s in res["shots"] if s["pitch_calibration"]["status"] == "calibrated"]
 
     jm = res["metrics"]["jersey_numbers"]
@@ -271,11 +285,20 @@ def main(detector: str = "pitch_blob") -> dict:
             "p90_error_m": round(float(np.percentile(pitch_err, 90)), 3) if pitch_err else None,
             "max_error_m": round(float(np.max(pitch_err)), 3) if pitch_err else None,
         },
+        "running_speeds": {
+            "method": res["metrics"]["runs"]["method"],
+            "note": "Drawn players on known paths, with the generator's landmarks as calibration. Says nothing about real footage.",
+            "runs_reported": len(run_errors),
+            "runs_on_one_player_throughout": runs_on_one_player,
+            "median_error_kmh": round(float(np.median(run_errors)), 1) if run_errors else None,
+            "max_error_kmh": round(float(np.max(run_errors)), 1) if run_errors else None,
+        },
+        "runs_view_render": {k: res.get("runs_view", {}).get(k) for k in ("status", "renderer", "codec", "fps", "frames")},
         "broadcast_render": {k: res.get("broadcast", {}).get(k) for k in ("status", "renderer", "codec", "fps", "size", "mini_map")},
         "coverage": res["coverage"],
         "runtime": {"seconds": round(runtime, 2), "source_seconds": truth["duration_seconds"],
                     "seconds_per_source_minute": round(runtime / truth["duration_seconds"] * 60, 2),
-                    "includes": "analysis + broadcast-view rendering (VP8 encoding dominates the render)",
+                    "includes": "analysis + broadcast-view and runs-view rendering (VP8 encoding dominates the render)",
                     "machine": f"{platform.processor() or platform.machine()} · {platform.system()} {platform.release()} · Python {platform.python_version()}"},
     }
     if detector == "yolox":

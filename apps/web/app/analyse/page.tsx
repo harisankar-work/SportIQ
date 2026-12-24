@@ -188,7 +188,7 @@ export default function AnalysePage() {
             <label className="flex items-start gap-3 text-sm sm:col-span-2">
               <input type="checkbox" checked={broadcast} onChange={(e) => setBroadcast(e.target.checked)} className="mt-0.5 h-4 w-4 accent-lime" />
               <span>
-                Render the broadcast view video
+                Render the broadcast view and runs videos
                 <span className="block text-xs text-muted">
                   Encoding it can take as long as the analysis itself. Untick for a faster run: every other result is the same.
                 </span>

@@ -13,6 +13,7 @@
 | Real footage: kit grouping with crowds and a third shirt colour (Amendment 12) | ⚠️ Hand check of crop montages on the 3 demo clips (below); no labelled evaluation |
 | Real footage: officials set aside from kit groups (Amendment 22) | ⚠️ Hand check of crops and replays on the 3 demo clips it was designed on (below); no labelled evaluation |
 | Real footage: pitch map | ⚠️ One clip, one calibration: positions within 0.51 m of the painted lines for 95% of 1,314 positions (below) |
+| Real footage: running speeds (Amendment 23) | ⚠️ One clip, one calibration, seven runs: a second measurement within 1.7 km/h of every speed shown (`scripts/run_speed_test.py` → `docs/evaluation_run_speed.json`, below); not compared with a known speed |
 | Real footage: per-shot kit pairs need most of the footage (Amendment 13) | ⚠️ 2,107 replays of kit grouping on saved shirt colours of the 3 demo clips (below); no labelled evaluation |
 | Real footage: kit groups from picked players (Amendment 14) | ⚠️ Hand checks on two clips with one set of picks each, and replays of random picks on the 3 demo clips (below); no held-out evaluation |
 | Real footage: shots corrected by the user (Amendment 15) | ⚠️ One before-and-after check on one clip (below); shot typing itself has no labelled evaluation on real footage |
@@ -148,8 +149,9 @@ Clip (generator v2.0): 40 s, 1280×720, 25 fps, 7 shots. A regulation pitch is r
 | Shirt numbers | Precision of reported numbers · recall on readable players | 1.0 (14/14) · 0.875 (14/16) |
 | | False reads on players too small to read · correct cross-shot links | 0 · 4 of 4 |
 | Pitch projection | Median / 90th percentile / max error of projected footpoints | 0.26 m / 1.58 m / 1.72 m (2,593 observations, 4 calibrated shots, 0 lost camera frames) |
+| Running speeds (Amendment 23) | Median / largest error against the known speed | 0.3 km/h / 1.5 km/h (14 runs, each on one player throughout) |
 | Coverage | Usable footage | 82.5% (cutaways excluded) |
-| Runtime | Wall time · per source minute | 52.1 s · 78 s/min, measured while a video was being rendered. Earlier runs on this machine took 34–104 s. Tracker 0.4.0 adds under 0.03 s a picture to measure the camera's movement. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
+| Runtime | Wall time · per source minute | 103.5 s · 155 s/min, now with the runs view video as well, and measured while another video was being rendered. The run before it, without the runs view, took 52.1 s. Earlier runs on this machine took 34–104 s. Tracker 0.4.0 adds under 0.03 s a picture to measure the camera's movement. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
 
 **YOLOX-S on the synthetic clip** (`evaluate_synthetic.py --detector yolox` → `docs/evaluation_synthetic_yolox.json`): precision / recall / F1 0.996 / 0.704 / 0.825, MOTA / IDF1 0.696 / 0.800, 14 ID switches, 31 of 60 identities mostly tracked and 16 mostly lost, no shirt numbers. The players here are flat drawn shapes; YOLOX, trained on photographs, finds most of them in the wide shots but none of the larger figures in the medium shots, which is also where every readable number is. This says nothing about real footage in either direction; it shows that the decoder, the pitch filter and the rest of the pipeline run end to end. Runtime 134.7 s against 74.9 s with the blob detector, both including the overlay video.
 
@@ -344,6 +346,25 @@ A first check of pitch calibration on real footage: one clip (World Cup, 21.8 s,
 | Largest | 0.73 m |
 
 **What this leaves out.** It measures the map, not the box: a box whose lower edge is 5 pixels off the feet moves a position by a further 0.25 m (near side) to 0.6 m (far side). It assumes a 105 × 68 m pitch. Players the detector misses are missing from the map.
+
+## Running speeds on real footage (24 Dec 2026)
+
+A first check of `metrics.runs` (method `sportiq-runs 1.0.0`): the World Cup clip and calibration of the section above. SportIQ reported seven runs, from 16 to 25 km/h, all by one team after its goal.
+
+**Method.** `scripts/run_speed_test.py` measures each reported run again in the same pictures. The painted lines are found again in every picture instead of using the calibration SportIQ carried along, and the feet come from cutting the person out of the grass by colour instead of using SportIQ's box. All seven runs were also looked at picture by picture: each stays on one person.
+
+| | Median | Largest |
+|---|---|---|
+| Difference on the pictures both could measure | 0.3 km/h | 0.5 km/h |
+| Difference from the whole number SportIQ shows | 0.6 km/h | 1.7 km/h |
+
+The largest is a run shown as 18 km/h and measured again at 19.7. The referee crosses in front of that player, so the second measurement has one picture fewer and is itself rough there.
+
+**Clicking less exactly.** Moving every pitch point by a random 3 pixels (1 SD each way), 300 times, changed the speeds by 0.1 km/h at the median and 0.5 at the 95th percentile. With 6 pixels it was 0.2 and 0.7, and a third of the tries (102 of 300) were refused as too rough.
+
+**Against a known speed.** Only the synthetic clip has one, because its players move along known paths. There 14 runs were reported, with a median error of 0.3 km/h and a largest of 1.5 (`scripts/evaluate_synthetic.py`). The players are drawn, so this checks the calculation and not how it copes with real footage.
+
+**What this leaves out.** It is one real clip with one calibration. Both measurements use the same pictures and assume the same 105 × 68 m pitch, so this checks the method and is not a comparison with a known speed. It says nothing about runs SportIQ left out: 19 segments never ran, 9 were too short and 2 had no usable position.
 
 ## Kit grouping: per-shot pairs need most of the footage (23 Dec 2026)
 

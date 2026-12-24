@@ -183,6 +183,17 @@ def set_aside_odd_shirts(team: TeamResult, shirts: dict[str, list[np.ndarray]], 
         team.odd_shirts[kit] = int(far.sum())
 
 
+def shirt_colours_bgr(team: TeamResult, shirts: dict[str, list[np.ndarray]]) -> dict[str, tuple[int, int, int]]:
+    """Kit colours for drawing, from the shirts themselves (shirt_core). The colours used for grouping are mixed
+    with grass, which turns a dark red kit olive."""
+    out = {}
+    for kit in ("team_a", "team_b"):
+        own = [np.median(np.stack(shirts[t]), axis=0) for t, (g, _) in team.assignments.items() if g == kit and shirts.get(t)]
+        if own:
+            out[kit] = _lab_to_bgr(np.median(np.stack(own), axis=0))
+    return out
+
+
 def _lab_to_bgr(lab: np.ndarray) -> tuple[int, int, int]:
     px = np.clip(lab, 0, 255).astype(np.uint8).reshape(1, 1, 3)
     b, g, r = cv2.cvtColor(px, cv2.COLOR_LAB2BGR).reshape(3)
