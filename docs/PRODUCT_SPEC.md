@@ -1416,3 +1416,35 @@ Until now no speed was reported from video. The spec allowed one only with a val
 - **The runs view.** `runs_view.webm` darkens the pitch, keeps people and lines lit, paints the last steps of each stable segment on the grass and labels reported runs while they happen. Calibrated shots only. Paths are cut where a box jumps. Someone SportIQ missed stays lit but has no ring. It is made together with the broadcast view video and can't fail an analysis.
 - **Kit colours in videos.** Both videos now take each kit's colour from the shirts (the second colour of Amendment 22), because the colour used for grouping is mixed with grass. Grouping is unchanged.
 - **Unchanged.** Distance, top speed in the match, possession, passes, ratings and xG stay out. Areas controlled by each team are not drawn, because one missed player makes them wrong.
+
+## Amendment 24 (24 Dec 2026): details of runs, and "at least" numbers for each kit
+
+The project owner asked for more information from the same footage. Two things are added, on the same shots and with the same calibration rules as Amendment 23.
+
+- **Details of each run** in `metrics.runs`: the metres in a straight line from the first to the last position of its 1.6 s, the part of the pitch it started and ended in, and how close an opponent was at the start. The opponent's distance has 2.3 m added for the error of both positions, is rounded up, and is worded as "within", because somebody SportIQ missed can only have been closer. Above 10 m it is left out. These metres belong to one 1.6 s stretch. They are never added up, and there is still no distance covered.
+- **Busiest moments** in `metrics.moments`: for each kit, the most track segments seen running, or inside one penalty area, at the same time. The number must hold for three analysed pictures in a row. One missed picture between two positions is filled in, as a run allows. A person counts as inside a penalty area only when at least 0.5 m inside its lines, the largest calibration error allowed.
+- **Why "at least".** People SportIQ missed could only make these numbers larger, so a miss can't make them wrong. A person put in the wrong kit still can. That happens where people overlap, so overlapping boxes are not counted.
+- **What was tried and dropped.** A number for people standing close together was removed before release: on the World Cup clip, one of its boxes covered players of both kits. A team's width, a share of the pitch and the exact number of people are left out, because one missed person makes them wrong.
+- **Where it shows.** The Runs card lists both, and the runs view video shows the current numbers as "3+ running". Numbers below 2 are not shown.
+- **Unchanged.** Distance covered, top speed in the match, possession, passes, ratings and xG stay out.
+
+## Amendment 25 (24 Dec 2026): distance to the goal, how long a run lasted, and the end thirds
+
+The project owner asked for more measures. Three are added, on the same shots and with the same calibration rules as Amendments 23 and 24.
+
+- **Metres to the goal** in `metrics.runs` (`goal_from_m`, `goal_to_m`): from the runner to the nearest point between the posts, at the start and at the end of the 1.6 s, rounded to 1 m. The goal is the one nearest to where the run ended. Left out when the run ended more than 40 m from it. Which way a team attacks is still not known, so nothing is called an attack.
+- **How long a run was kept up** (`kept_up_from`, `kept_up_seconds`): the time covered by overlapping 1.6 s stretches that are each a run and each pass every check of Amendment 23. It is worded "at least", because a track segment can end while the person runs on. It is a time. No metres are given for it, so there is still no distance covered.
+- **The end thirds** in `metrics.moments` (`in_end_third`): the most track segments of one kit seen in the third of the pitch nearest one goal at the same time, under the same rules as the penalty area number.
+- **What was tried and dropped.** The number of opponents a runner got goal-side of. Of three reported, two could be measured again and only one was confirmed, and the synthetic clip has no case to test it with. The metres moved in one unbroken track segment were also left out: a box that changes person would make them wrong, and they would read as a distance covered.
+- **Unchanged.** Distance covered, top speed in the match, possession, passes, ratings and xG stay out.
+
+## Amendment 26 (24 Dec 2026): insights from the runs
+
+The project owner asked for insights: what the numbers say about the clip, and not only the numbers. `metrics.insights` (`pipeline/insights.py`) puts the measured runs together into at most four facts, on the same shots and with the same calibration rules as Amendments 23 to 25. It measures nothing new.
+
+- **One kit running while the other isn't** (`more_running`): the moment when the share of people running differs most between the kits, such as "5 of 7 were running, and none of the 6 from the other kit". Only people whose pace is known are counted: inside a complete 1.6 s stretch with even positions, and with a box that overlaps nobody. It needs at least 5 such people in each kit, 3 runners, a difference of half or more, and three analysed pictures in a row. It is always worded as a share of the people who could be measured, never of the team.
+- **Two running together** (`ran_together`): the two runs of one kit that went on at the same time the longest, for at least 1.6 s, and the distance they stayed within. The distance has the same 2.3 m of room as an opponent's (Amendment 24) and is left out above 10 m.
+- **Where the runs went** (`towards_goal`, `ended_in_box`): how many of the reported runs ended at least 2 m nearer to the goal, and how many ended in a penalty area. Said only with 3 runs or more, and when it is most of them.
+- **What was tried and dropped.** Who started to run first: a track segment can begin in the middle of a run. How far a runner got from the nearest opponent: somebody SportIQ missed may have been nearer.
+- **Not allowed.** Insights never say why something happened, name an event such as a goal, or judge a player or team. Text that does so in a video is the narrator's.
+- **Unchanged.** Distance covered, top speed in the match, possession, passes, ratings and xG stay out.

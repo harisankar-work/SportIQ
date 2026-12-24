@@ -18,6 +18,8 @@ from . import jersey_numbers as JN
 from .detection import build_detector, filter_detections
 from .media import inspect_media
 from .pitch_calibration import CalibrationError, calibrate, image_to_pitch, on_pitch
+from .insights import find_insights
+from .moments import find_moments
 from .runs import find_runs
 from . import broadcast as BC
 from . import runs_view as RV
@@ -622,9 +624,12 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         "pass_count": M.unsupported(),
         "distance_covered_m": M.unsupported("requires_validated_calibration_and_motion_compensation"),
         "runs": find_runs(track_rows, shot_rows, frame_size, sample_fps),
+        "moments": find_moments(track_rows, shot_rows, frame_size, sample_fps),
         "top_speed_kmh": M.unsupported("requires_validated_calibration_and_motion_compensation"),
         "player_ratings": M.unsupported("out_of_scope"),
     }
+
+    metric_block["insights"] = find_insights(track_rows, shot_rows, metric_block["runs"], frame_size, sample_fps)
 
     limitations = list(STANDARD_LIMITATIONS)
     if 0 < min(info.width, info.height) < LOW_RESOLUTION_LINES:

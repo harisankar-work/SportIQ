@@ -35,7 +35,8 @@ sys.path.insert(0, str(ROOT / "services" / "cv"))
 
 from app.config import PIPELINE_VERSION, load_settings  # noqa: E402
 from app.pipeline.media import inspect_media  # noqa: E402
-from app.pipeline.runs import MAX_CALIBRATION_ERROR_M, measure_stretch  # noqa: E402
+from app.pipeline.insights import pace_timeline  # noqa: E402
+from app.pipeline.runs import MAX_CALIBRATION_ERROR_M, MIN_RUN_KMH, goal_distances, measure_stretch  # noqa: E402
 from app.storage.repository import Repository, new_id  # noqa: E402
 from app.worker import process_one  # noqa: E402
 
@@ -197,6 +198,19 @@ def click_error(calibration: dict, runs: list[dict], tracks: dict, pixels: float
             "refused_as_too_rough": f"{refused} of {tries}"}
 
 
+def still_running(run: dict, track: dict, place) -> dict | None:
+    """Every 1.6 s of a kept-up run measured again: how many there are, and how many are a run in the second measurement too."""
+    near = [o["timestamp_seconds"] for o in track["observations"] if o["pitch_xy_m"]]
+    whole = [t for t in near if run["kept_up_from"] - 1e-3 <= t <= run["kept_up_from"] + run["kept_up_seconds"] + .05]
+    seen = [(t, p) for t in whole if (p := place(track["track_id"], t)) is not None]
+    speeds = []
+    for a, _ in seen:
+        part = [(t, p) for t, p in seen if a - 1e-3 <= t <= a + 1.6 + 1e-3]
+        if len(part) >= 6 and part[-1][0] - a >= 1.35:
+            speeds.append(measure_stretch(np.array([t for t, _ in part]), np.array([p for _, p in part]))[0])
+    return {"stretches": len(speeds), "also_a_run": sum(v >= MIN_RUN_KMH for v in speeds), "slowest_kmh": round(min(speeds), 1)} if speeds else None
+
+
 # ------------------------------------------------------------------ main
 def main() -> dict:
     if not CLIP.exists():
@@ -231,8 +245,16 @@ def main() -> dict:
     metric, tracks = res["metrics"]["runs"], {t["track_id"]: t for t in res["tracks"]}
     CHECKS.mkdir(parents=True, exist_ok=True)
     rows = []
+
+    def place(track_id: str, t: float):
+        """Where the second measurement puts this person at time t, or None."""
+        o = next((o for o in tracks[track_id]["observations"] if abs(o["timestamp_seconds"] - t) < .05), None)
+        i = round((t - .014) * 25 / STEP)
+        found = cut_out_feet(pictures[i], o["bbox_xyxy"]) if o and maps[i] is not None else None
+        return None if found is None else cv2.perspectiveTransform(found[0][None, None], maps[i])[0, 0]
+
     for run in metric["value"] or []:
-        ts, xy, ours, strip = [], [], [], []
+        ts, xy, ours, strip, moved = [], [], [], [], None
         for o in tracks[run["track_id"]]["observations"]:
             t = o["timestamp_seconds"]
             if not run["start_seconds"] - 1e-3 <= t <= run["end_seconds"] + 1e-3:
@@ -255,10 +277,47 @@ def main() -> dict:
             same, _ = measure_stretch(np.array(ts), np.array(ours, float))  # SportIQ's own positions, same pictures
             row |= {"second_measurement_kmh": round(again, 1), "second_scatter_m": round(scatter, 2),
                     "sportiq_same_pictures_kmh": round(same, 1), "difference_kmh": round(same - again, 1)}
-        rows.append(row)
+            whole = abs(ts[0] - run["start_seconds"]) < .01 and abs(ts[-1] - run["end_seconds"]) < .01
+            moved = round(float(np.linalg.norm(xy[-1] - xy[0])), 1) if whole else None  # needs the first and last picture
+        # Metres to the goal and how long the run was kept up, measured again.
+        first, last = place(run["track_id"], run["start_seconds"]), place(run["track_id"], run["end_seconds"])
+        goal = goal_distances({"from": first, "to": last}) if first is not None and last is not None else None
+        row |= {"sportiq_goal_m": [run["goal_from_m"], run["goal_to_m"]], "second_measurement_goal_m": list(goal) if goal else None,
+                "sportiq_kept_up_s": run["kept_up_seconds"], "second_measurement_kept_up": still_running(run, tracks[run["track_id"]], place)}
+        rows.append({**row, "sportiq_moved_m": run["moved_m"], "second_measurement_moved_m": moved})
     again = [r for r in rows if "difference_kmh" in r]
     diffs = [abs(r["difference_kmh"]) for r in again]
     shown = [round(abs(r["sportiq_kmh"] - r["second_measurement_kmh"]), 1) for r in again]
+    metres = [round(abs(r["sportiq_moved_m"] - r["second_measurement_moved_m"]), 1) for r in rows if r["second_measurement_moved_m"] is not None]
+    goals = [abs(a - b) for r in rows if r["second_measurement_goal_m"] and r["sportiq_goal_m"][0] is not None
+             for a, b in zip(r["sportiq_goal_m"], r["second_measurement_goal_m"])]
+    kept = [r["second_measurement_kept_up"] for r in rows if r["second_measurement_kept_up"]]
+    # The people behind "x of y were running", each measured again over the same moment.
+    insights = res["metrics"]["insights"]["value"] or []
+    contrast, people = next((v for v in insights if v["kind"] == "more_running"), None), []
+    if contrast:
+        t0 = contrast["timestamp_seconds"]
+        frame = pictures[0].shape[1], pictures[0].shape[0]
+        kits = next(v for (_, t), v in pace_timeline(res["tracks"], {contrast["shot_id"]}, frame, 5.0).items() if abs(t - t0) < .01)
+        for kit, tid, running in ((k, tid, v) for k, who in kits.items() for tid, v in who.items()):
+            times = [o["timestamp_seconds"] for o in tracks[tid]["observations"] if abs(o["timestamp_seconds"] - t0) <= 1.61]
+            seen = [(t, p) for t in times if (p := place(tid, t)) is not None]
+            parts = [[(t, p) for t, p in seen if a - 1e-3 <= t <= a + 1.6 + 1e-3] for a, _ in seen if a <= t0 + 1e-3 and a + 1.6 >= t0 - 1e-3]
+            speeds = [measure_stretch(np.array([t for t, _ in q]), np.array([p for _, p in q]))[0] for q in parts if len(q) >= 6 and q[-1][0] - q[0][0] >= 1.35]
+            people.append({"track_id": tid, "team_cluster": kit, "running": running, "second_measurement_kmh": round(max(speeds), 1) if speeds else None})
+    pair, pair_again = next((v for v in insights if v["kind"] == "ran_together"), None), None
+    if pair:
+        times = [o["timestamp_seconds"] for o in tracks[pair["track_ids"][0]]["observations"]
+                 if pair["timestamp_seconds"] - .01 <= o["timestamp_seconds"] <= pair["timestamp_seconds"] + pair["seconds"] + .01]
+        both = [(a, b) for a, b in ([place(k, t) for k in pair["track_ids"]] for t in times) if a is not None and b is not None]
+        pair_again = {"said_within_m": pair["within_m"], "largest_gap_m": round(max(float(np.linalg.norm(a - b)) for a, b in both), 1),
+                      "pictures": f"{len(both)} of {len(times)}"} if both else None
+    checked = [p for p in people if p["second_measurement_kmh"] is not None]
+    # The pictures behind every "at least" number, for a person to count in.
+    for team, kinds in (res["metrics"]["moments"]["value"] or {}).items():
+        for kind, m in kinds.items():
+            if m:
+                cv2.imwrite(str(CHECKS / f"{team}_{kind}.jpg"), pictures[round((m["timestamp_seconds"] - .014) * 25 / STEP)])
     out = {
         "made_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "pipeline_version": PIPELINE_VERSION,
         "method": metric["method"], "clip": CLIP.name, "detector": res["analysis"]["model_name"],
@@ -267,6 +326,13 @@ def main() -> dict:
         # On the pictures both could measure; then the whole number SportIQ shows, which can use one or two pictures more.
         "difference_same_pictures_kmh": {"median": round(float(np.median(diffs)), 1), "largest": max(diffs)} if diffs else None,
         "difference_from_the_speed_shown_kmh": {"median": round(float(np.median(shown)), 1), "largest": max(shown)} if shown else None,
+        "difference_in_metres_moved": {"runs": len(metres), "median": round(float(np.median(metres)), 1), "largest": max(metres)} if metres else None,
+        "difference_in_metres_to_goal": {"distances": len(goals), "largest": max(goals)} if goals else None,
+        "kept_up_stretches_that_are_also_a_run": f"{sum(k['also_a_run'] for k in kept)} of {sum(k['stretches'] for k in kept)}, in {len(kept)} of {len(rows)} runs",
+        "insights": insights,
+        "running_or_not_confirmed": f"{sum((p['second_measurement_kmh'] >= MIN_RUN_KMH) == p['running'] for p in checked)} of {len(checked)} measured again, {len(people)} counted",
+        "people_counted": people, "pair_measured_again": pair_again,
+        "moments": res["metrics"]["moments"]["value"],
         "if_the_pitch_is_clicked_less_exactly": [click_error(calibration, metric["value"] or [], tracks, p) for p in (3, 6)],
         "runs": rows,
         "limits": "One clip and one calibration. The second measurement uses the same pictures and the same pitch size, "

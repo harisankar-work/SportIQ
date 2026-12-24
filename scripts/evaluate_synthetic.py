@@ -47,7 +47,8 @@ sys.path.insert(0, str(ROOT / "services" / "cv"))
 from app.config import PIPELINE_VERSION, load_settings  # noqa: E402
 from app.demo.synthetic import demo_analysis_config, ensure_demo_clip  # noqa: E402
 from app.pipeline.media import inspect_media  # noqa: E402
-from app.pipeline.runs import measure_stretch  # noqa: E402
+from app.pipeline.insights import pace_timeline  # noqa: E402
+from app.pipeline.runs import MIN_RUN_KMH, area_of, goal_distances, measure_stretch, opponent_within  # noqa: E402
 from app.storage.repository import Repository, new_id  # noqa: E402
 from app.worker import process_one  # noqa: E402
 
@@ -73,6 +74,34 @@ def prf(tp, fp, fn):
 
 
 DETECTOR_OUTPUTS = {"pitch_blob": "evaluation_synthetic.json", "yolox": "evaluation_synthetic_yolox.json"}
+
+
+def _fastest_around(who, t: float, boxes_at: dict) -> float | None:
+    """The drawn player's true average speed over the fastest 1.6 s that includes this moment."""
+    path = [(u, b["pitch_xy_m"]) for u in sorted(boxes_at) if abs(u - t) <= 1.61 for b in boxes_at[u] if b["gt_id"] == who]
+    ts, xy = np.array([u for u, _ in path]), np.array([p for _, p in path], float)
+    parts = [(ts >= a - 1e-6) & (ts <= a + 1.6 + 1e-6) for a in ts if a <= t <= a + 1.6 and a + 1.5 < ts[-1]]
+    return max((measure_stretch(ts[k], xy[k])[0] for k in parts), default=None)
+
+
+def _really_kept_up(run: dict, who, boxes_at: dict) -> float:
+    """How many seconds the drawn player ran for, by the same rule but from the true positions."""
+    path = [(t, b["pitch_xy_m"]) for t in sorted(boxes_at) for b in boxes_at[t] if b["gt_id"] == who]
+    ts, xy = np.array([t for t, _ in path]), np.array([p for _, p in path], float)
+    ran = set()
+    for a in ts[ts + 1.6 <= ts[-1] + 1e-6]:
+        k = (ts >= a - 1e-6) & (ts <= a + 1.6 + 1e-6)
+        if ts[k][-1] - a > 1.5 and measure_stretch(ts[k], xy[k])[0] >= MIN_RUN_KMH:
+            ran |= set(ts[k])
+    near = [t for t in ts if run["start_seconds"] - 1e-3 <= t <= run["end_seconds"] + 1e-3]
+    if not near or not set(near) <= ran:
+        return 0.0
+    first = last = int(np.searchsorted(ts, near[0]))
+    while first > 0 and ts[first - 1] in ran:
+        first -= 1
+    while last + 1 < len(ts) and ts[last + 1] in ran:
+        last += 1
+    return round(float(ts[last] - ts[first]), 1)
 
 
 def main(detector: str = "pitch_blob") -> dict:
@@ -225,7 +254,7 @@ def main(detector: str = "pitch_blob") -> dict:
             pitch_err.append(float(np.linalg.norm(np.subtract(o["pitch_xy_m"], g[j]["pitch_xy_m"]))))
     # The clip's players move along known paths, so every reported run has a true average speed.
     boxes_at = {round(f["timestamp_seconds"], 2): f["boxes"] for f in truth["frames"]}
-    run_errors, runs_on_one_player = [], 0
+    run_errors, runs_on_one_player, metre_errors, within, goal_errors, kept = [], 0, [], [], [], []
     for run in res["metrics"]["runs"]["value"] or []:
         track = next(t for t in res["tracks"] if t["track_id"] == run["track_id"])
         stretch = [(round(o["timestamp_seconds"], 2), o["pitch_xy_m"]) for o in track["observations"]
@@ -236,6 +265,72 @@ def main(detector: str = "pitch_blob") -> dict:
         path = [(t, b["pitch_xy_m"]) for t, _ in stretch for b in boxes_at[t] if b["gt_id"] == who]
         true_kmh, _ = measure_stretch(np.array([t for t, _ in path]), np.array([p for _, p in path], float))
         run_errors.append(abs(run["speed_kmh"] - true_kmh))
+        metre_errors.append(abs(run["moved_m"] - float(np.linalg.norm(np.subtract(path[-1][1], path[0][1])))))
+        if run["goal_from_m"] is not None:
+            true_goal = goal_distances({"from": np.array(path[0][1], float), "to": np.array(path[-1][1], float)})
+            goal_errors += [abs(run["goal_from_m"] - true_goal[0]), abs(run["goal_to_m"] - true_goal[1])] if true_goal else []
+        kept.append((run["kept_up_seconds"], _really_kept_up(run, who, boxes_at)))
+    # "An opponent was within N metres": too few runs start near one, so the rule is checked at every tracked position.
+    for track in (t for t in res["tracks"] if t["stable"]):
+        for o in track["observations"]:
+            t = round(o["timestamp_seconds"], 2)
+            if not o["pitch_xy_m"] or t not in boxes_at:
+                continue
+            said = opponent_within({"from": np.array(o["pitch_xy_m"], float), "start_seconds": o["timestamp_seconds"]},
+                                   track["team_cluster"], track["shot_id"], res["tracks"], 0.2)
+            me = min(boxes_at[t], key=lambda b: np.linalg.norm(np.subtract(b["pitch_xy_m"], o["pitch_xy_m"])))
+            others = [b for b in boxes_at[t] if {b["team"], me["team"]} == {"A", "B"}]
+            if said is not None and others:
+                within.append(bool(min(np.linalg.norm(np.subtract(b["pitch_xy_m"], me["pitch_xy_m"])) for b in others) <= said))
+    # Insights: whether each person called running, or not running, really was; and whether a pair stayed as near as said.
+    usable = {s["shot_id"] for s in res["shots"] if s["pitch_calibration"]["status"] == "calibrated"}
+    pace: Counter = Counter()
+    where_at = {t["track_id"]: {round(o["timestamp_seconds"], 2): o["pitch_xy_m"] for o in t["observations"] if o["pitch_xy_m"]} for t in res["tracks"]}
+
+    def drawn(tid: str, t: float):
+        """The drawn player nearest to where this track segment was."""
+        return min(boxes_at[t], key=lambda b: np.linalg.norm(np.subtract(b["pitch_xy_m"], where_at[tid][t])))["gt_id"]
+
+    for (_, t), kits in pace_timeline(res["tracks"], usable, (1280, 720), 5.0).items():
+        t = round(t, 2)
+        for tid, running in ((k, v) for kit in kits.values() for k, v in kit.items()):
+            if t not in boxes_at or t not in where_at[tid]:
+                continue
+            fastest = _fastest_around(drawn(tid, t), t, boxes_at)
+            if fastest is not None:
+                near_limit = abs(fastest - MIN_RUN_KMH) <= 1.5
+                pace["near the limit" if near_limit else "clear", (fastest >= MIN_RUN_KMH) == running] += 1
+    insights = res["metrics"]["insights"]["value"] or []
+    pair, pair_true = next((v for v in insights if v["kind"] == "ran_together"), None), None
+    if pair:
+        t0 = round(pair["timestamp_seconds"], 2)
+        ids = [drawn(k, t0) for k in pair["track_ids"]]
+        spots = [[b["pitch_xy_m"] for i in ids for b in boxes_at[t] if b["gt_id"] == i] for t in boxes_at if t0 - 0.01 <= t <= t0 + pair["seconds"] + 0.01]
+        pair_true = round(max(float(np.linalg.norm(np.subtract(*s))) for s in spots if len(s) == 2), 1)
+    # Every "at least" number should be no larger than the true one at that moment.
+    moments = []
+    for kit, kinds in (res["metrics"]["moments"]["value"] or {}).items():
+        votes = sum((team_votes[t["track_id"]] for t in res["tracks"] if t["team_cluster"] == kit), Counter())
+        team = votes.most_common(1)[0][0] if votes else None
+        for kind, m in kinds.items():
+            if not m:
+                continue
+            t = round(m["timestamp_seconds"], 2)
+            here = {b["gt_id"]: np.array(b["pitch_xy_m"], float) for b in boxes_at[t] if b["team"] == team}
+            if kind == "in_end_third":
+                ends = [p[0] < 52.5 for p in here.values() if min(p[0], 105 - p[0]) <= 35]
+                true = max(sum(ends), len(ends) - sum(ends))
+            elif kind == "in_penalty_area":
+                ends = [p[0] < 52.5 for p in here.values() if area_of(p) == "penalty_area"]
+                true = max(sum(ends), len(ends) - sum(ends))
+            else:
+                true = 0
+                for who in here:
+                    path = [(u, b["pitch_xy_m"]) for u in sorted(boxes_at) if abs(u - t) <= 1.61 for b in boxes_at[u] if b["gt_id"] == who]
+                    ts, xy = np.array([u for u, _ in path]), np.array([p for _, p in path], float)
+                    parts = [(ts >= a - 1e-6) & (ts <= a + 1.6 + 1e-6) for a in ts if a <= t <= a + 1.6 and a + 1.6 <= ts[-1] + 1e-6]
+                    true += any(measure_stretch(ts[k], xy[k])[0] >= MIN_RUN_KMH for k in parts)
+            moments.append({"kit": kit, "kind": kind, "at_least": m["at_least"], "true": int(true)})
     calibrated_shots = [s for s in res["shots"] if s["pitch_calibration"]["status"] == "calibrated"]
 
     jm = res["metrics"]["jersey_numbers"]
@@ -292,7 +387,20 @@ def main(detector: str = "pitch_blob") -> dict:
             "runs_on_one_player_throughout": runs_on_one_player,
             "median_error_kmh": round(float(np.median(run_errors)), 1) if run_errors else None,
             "max_error_kmh": round(float(np.max(run_errors)), 1) if run_errors else None,
+            "max_error_metres_moved": round(float(np.max(metre_errors)), 1) if metre_errors else None,
+            "opponent_really_within": f"{sum(within)} of {len(within)} positions",
+            "max_error_metres_to_goal": max(goal_errors) if goal_errors else None,
+            "kept_up_no_longer_than_the_truth": f"{sum(a <= b for a, b in kept)} of {len(kept)} runs",
+            "kept_up_seconds_reported_and_true": kept,
         },
+        "insights": {
+            "method": res["metrics"]["insights"]["method"], "value": insights,
+            "running_or_not_right": f"{pace['clear', True]} of {pace['clear', True] + pace['clear', False]} (person, picture) pairs whose true pace is more than 1.5 km/h from the limit",
+            "running_or_not_right_near_the_limit": f"{pace['near the limit', True]} of {pace['near the limit', True] + pace['near the limit', False]}",
+            "pair_said_within_m": pair and pair["within_m"], "pair_really_within_m": pair_true,
+        },
+        "moments": {"method": res["metrics"]["moments"]["method"], "numbers": moments,
+                    "not_larger_than_the_true_number": f"{sum(m['at_least'] <= m['true'] for m in moments)} of {len(moments)}"},
         "runs_view_render": {k: res.get("runs_view", {}).get(k) for k in ("status", "renderer", "codec", "fps", "frames")},
         "broadcast_render": {k: res.get("broadcast", {}).get(k) for k in ("status", "renderer", "codec", "fps", "size", "mini_map")},
         "coverage": res["coverage"],
