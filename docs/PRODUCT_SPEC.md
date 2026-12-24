@@ -1393,3 +1393,14 @@ The better tracker follows more people at once. On the World Cup demo clip that 
 - **Only stored results.** Between analysed frames a box moves in a straight line, as in the broadcast view. Nobody is drawn before their first or after their last detection. Labels are shot-local track numbers, never names.
 - **Not presented as live.** The closing card says the boxes were added after the analysis.
 - **Rights.** Demo clips are credited on screen from the list in `scripts/fetch_demo_clips.py`; other footage needs a credit line. Videos go to the git-ignored `data/demo_video/` and are never committed.
+
+## Amendment 22 (23 Dec 2026): officials in a kit group, and the pitch map label
+
+On the World Cup demo clip the referee and an assistant referee, both in black, were in the maroon group. On the pitch map they looked like players and bent that team's shape.
+
+- **The shirt itself.** At broadcast size a shirt is a few blurred pixels mixed with grass, which pulls dark shirts towards the same murky green. A second colour is now measured from the 35% of the torso least like the grass around the person, black included.
+- **Set aside, never added.** After automatic grouping, a segment whose shirt is more than 30 (CIE proportions) from the middle of its kit group becomes `unresolved`. The step cannot put anyone in a group, change the kit colours or affect the crowd rule. Picked kits are left as the user set them.
+- **Abstains on a varied kit.** There are at most 4 officials to a team's 11 players. If the odd shirts are on screen more than 4/11 as much as the rest of the kit, the kit itself varies (sun and shade, a poor picture) and nobody is set aside. A kit group needs at least 5 segments.
+- **Results.** `team_activity.odd_shirts` counts the segments set aside per kit, and a limitation says so.
+- **What it does not do.** Officials in a colour really close to a kit still join it, and a short segment of a real player can be left out.
+- **The label.** The mini-map in the broadcast view said "LIVE MAP". Nothing in SportIQ is live, so it now says "PITCH MAP".

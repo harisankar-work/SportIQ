@@ -11,6 +11,8 @@
 | Real footage: shot boundaries, team colour, calibration | ⚠️ Hand spot check only (3 clips, below); no labelled evaluation |
 | Real footage: YOLOX-S detector vs the blob detector | ⚠️ Hand check of crop montages and busiest frames on the 3 demo clips (below); no labelled evaluation |
 | Real footage: kit grouping with crowds and a third shirt colour (Amendment 12) | ⚠️ Hand check of crop montages on the 3 demo clips (below); no labelled evaluation |
+| Real footage: officials set aside from kit groups (Amendment 22) | ⚠️ Hand check of crops and replays on the 3 demo clips it was designed on (below); no labelled evaluation |
+| Real footage: pitch map | ⚠️ One clip, one calibration: positions within 0.51 m of the painted lines for 95% of 1,314 positions (below) |
 | Real footage: per-shot kit pairs need most of the footage (Amendment 13) | ⚠️ 2,107 replays of kit grouping on saved shirt colours of the 3 demo clips (below); no labelled evaluation |
 | Real footage: kit groups from picked players (Amendment 14) | ⚠️ Hand checks on two clips with one set of picks each, and replays of random picks on the 3 demo clips (below); no held-out evaluation |
 | Real footage: shots corrected by the user (Amendment 15) | ⚠️ One before-and-after check on one clip (below); shot typing itself has no labelled evaluation on real footage |
@@ -147,7 +149,7 @@ Clip (generator v2.0): 40 s, 1280×720, 25 fps, 7 shots. A regulation pitch is r
 | | False reads on players too small to read · correct cross-shot links | 0 · 4 of 4 |
 | Pitch projection | Median / 90th percentile / max error of projected footpoints | 0.26 m / 1.58 m / 1.72 m (2,593 observations, 4 calibrated shots, 0 lost camera frames) |
 | Coverage | Usable footage | 82.5% (cutaways excluded) |
-| Runtime | Wall time · per source minute | 69.4 s · 104 s/min, measured while the tests were running. Earlier runs on this machine took 34–104 s. Tracker 0.4.0 adds under 0.03 s a picture to measure the camera's movement. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
+| Runtime | Wall time · per source minute | 52.1 s · 78 s/min, measured while a video was being rendered. Earlier runs on this machine took 34–104 s. Tracker 0.4.0 adds under 0.03 s a picture to measure the camera's movement. Since tracker 0.3.0 the shirt colour is measured on every frame of every track (it was every other frame, at most 12 per track), which adds a little time. |
 
 **YOLOX-S on the synthetic clip** (`evaluate_synthetic.py --detector yolox` → `docs/evaluation_synthetic_yolox.json`): precision / recall / F1 0.996 / 0.704 / 0.825, MOTA / IDF1 0.696 / 0.800, 14 ID switches, 31 of 60 identities mostly tracked and 16 mostly lost, no shirt numbers. The players here are flat drawn shapes; YOLOX, trained on photographs, finds most of them in the wide shots but none of the larger figures in the medium shots, which is also where every readable number is. This says nothing about real footage in either direction; it shows that the decoder, the pitch filter and the rest of the pipeline run end to end. Runtime 134.7 s against 74.9 s with the blob detector, both including the overlay video.
 
@@ -283,7 +285,7 @@ Amendment 12, with YOLOX-S, on the three demo clips (overlay video off). **This 
 | NK Nafta, World Cup | unchanged | unchanged | unchanged | unchanged |
 
 - **Real Madrid–Juventus.** Both crowded shots are set aside (71 segments: the ceremony and the grey jackets), and the 24 officials and staff segments stay unresolved. Real players in the right group stay about the same (44 against about 45), and clearly wrong segments fall from about 66 to 7. All grouped segments are in the match shot now. The stewards' yellow vests and the staff's white jackets are too close to the kits for colour to tell apart. This pass counted swaps and shared boxes a little more strictly than the earlier one, so 19 against about 16 is not a real difference.
-- **NK Nafta and World Cup:** identical groups (no crowded shot, and the two kits separate without the fallback). The World Cup referee and assistant referee in black are still in the maroon group (3 segments).
+- **NK Nafta and World Cup:** identical groups (no crowded shot, and the two kits separate without the fallback). The World Cup referee and assistant referee in black are still in the maroon group (3 segments; set aside since Amendment 22).
 - **Synthetic clip:** unchanged (no shot has more than 11 of one kit on screen, and the two kits separate).
 - **Later finding, tracker 0.4.0 (release check).** The World Cup clip no longer gets automatic kit groups. More people keep a steady track, so the maroon group, which also holds the two officials in black and the goalkeeper in light blue, reaches 12 to 13 on screen in 11 sampled frames, and the crowd rule sets aside the clip's only shot. This is a false alarm of the rule. Amendment 20 fixes it without changing the limit (next section).
 
@@ -301,7 +303,7 @@ Amendment 20, with YOLOX-S and tracker 0.4.0. **These are replays on the three d
 | NK Nafta | 92 and 82, 58 unresolved | Identical |
 | Real Madrid–Juventus | 37 and 22, both crowded shots set aside | Identical |
 
-The World Cup row is a new full run in the app; the other two are the grouping replayed on saved shirt colours. Five crops of each of the 29 grouped World Cup segments, looked at by the coding agent, show 24 on players of the right kit, 3 whose box holds players of both teams for part of the time, and 2 on officials in black, in the maroon group. Those two are not caught: colour does not separate them.
+The World Cup row is a new full run in the app; the other two are the grouping replayed on saved shirt colours. Five crops of each of the 29 grouped World Cup segments, looked at by the coding agent, show 24 on players of the right kit, 3 whose box holds players of both teams for part of the time, and 2 on officials in black, in the maroon group. Those two are not caught: the shirt colour used for grouping does not separate them (Amendment 22 measures it differently and does).
 
 **Replays.** Each clip was grouped 301 times: once in full, then with a random 10%, 20% or 30% of segments left out. This is the final grouping pass:
 
@@ -312,6 +314,36 @@ The World Cup row is a new full run in the app; the other two are the grouping r
 | Real Madrid–Juventus | 296 | 298 | 0 |
 
 The rest are abstentions. **The cost:** in 16 of the 301 Real Madrid–Juventus replays, the shot of grey jackets was at the limit without the third colour, so it was no longer set aside and 11 volunteers joined a kit group. The rule before let that shot through in 193 replays.
+
+## Kit grouping: officials in a kit group (23 Dec 2026)
+
+Amendment 22, with YOLOX-S and tracker 0.4.0. **These are checks on the three demo clips the change was designed on, not an evaluation.** The held-out footage was not used.
+
+**Why the earlier finding was incomplete.** The section on crowded shots says colour does not separate the officials in black from the maroon kit. That is true of the torso median used for grouping: the officials are 19 and 23 from the middle of the kit and the farthest player 14. Measured on the 35% of the torso least like the surrounding grass, the officials are at 34 and 37 and the farthest player at 22.
+
+**What the rule takes out**, each segment looked at in three crops by the coding agent:
+
+| Clip | Segments in a kit group | Taken out | What they are |
+|---|---|---|---|
+| World Cup | 29 | 2 | The referee and an assistant referee |
+| NK Nafta | 174 | 1 | Substitutes in neon bibs |
+| Real Madrid–Juventus | 59 | 6 | A man in a suit, a steward, 3 boxes that hold different people over time, 1 short segment (8 pictures) of a real player |
+
+The limit of 30 sits in a narrow gap on these clips: the farthest player left in is at 28 (NK Nafta), the nearest official at 34. In 301 replays per clip with a random 10% to 30% of segments left out, the same segments came out nearly every time; two others came out in 1 and 4 replays.
+
+## Pitch map on real footage (23 Dec 2026)
+
+A first check of pitch calibration on real footage: one clip (World Cup, 21.8 s, one shot, the camera pans a little), one calibration. **One clip is not an accuracy figure for other footage.**
+
+**Method.** Five line crossings on the picture at 14 s (corner flag, three penalty area corners, halfway line at the touchline) set the map; five more (goal area corners and one penalty area corner) were held out and came out 6 cm off on average. The crossings were found by a script that fits the painted lines from rough positions read off the picture, not by clicking in the app, so this does not measure how well a person clicks. SportIQ then carried the map through the shot. Separately, the painted lines were measured again in all 109 analysed pictures without using anything from SportIQ, and every one of the 1,314 projected positions was compared with where those lines put the same picture point.
+
+| | Difference |
+|---|---|
+| Median | 0.15 m |
+| 95% of positions | within 0.51 m |
+| Largest | 0.73 m |
+
+**What this leaves out.** It measures the map, not the box: a box whose lower edge is 5 pixels off the feet moves a position by a further 0.25 m (near side) to 0.6 m (far side). It assumes a 105 × 68 m pitch. Players the detector misses are missing from the map.
 
 ## Kit grouping: per-shot pairs need most of the footage (23 Dec 2026)
 

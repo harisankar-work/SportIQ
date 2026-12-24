@@ -60,6 +60,25 @@ def _surrounding_grass(frame: np.ndarray, bbox) -> np.ndarray | None:
     return np.median(cv2.cvtColor(region, cv2.COLOR_BGR2LAB).astype(np.float32)[ring], axis=0)
 
 
+# The shirt colour used to spot officials is taken from this share of the torso: the pixels least like the grass
+# around the player. At broadcast size a shirt is a few blurred pixels mixed with grass, which pulls every dark
+# shirt towards the same murky green: a referee in black then measures almost like a maroon kit.
+SHIRT_CORE_SHARE = 0.35
+
+
+def shirt_core(frame: np.ndarray, bbox) -> np.ndarray | None:
+    """Median Lab colour of the torso pixels least like the grass around the player, or None without grass to
+    compare with. Black pixels count: officials often wear black."""
+    crop = torso_crop(frame, bbox)
+    ref = None if crop is None else _surrounding_grass(frame, bbox)
+    if crop is None or ref is None or crop.shape[0] * crop.shape[1] < 8:
+        return None
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32).reshape(-1, 3)
+    from_grass = np.linalg.norm((lab - ref) * LAB_WEIGHTS, axis=1)
+    keep = np.argsort(-from_grass, kind="stable")[:max(4, int(len(lab) * SHIRT_CORE_SHARE))]
+    return np.median(lab[keep], axis=0)
+
+
 def torso_feature(frame: np.ndarray, bbox) -> np.ndarray | None:
     """Median Lab colour of torso pixels that are neither grass nor near-black.
 
@@ -96,6 +115,7 @@ class TeamResult:
     shots: dict[str, dict] = field(default_factory=dict)  # per-shot outcome when method == "per_shot"
     crowded_shots: dict[str, dict] = field(default_factory=dict)  # shots set aside by crowded_kit_groups
     third_colour: dict = field(default_factory=dict)  # a third shirt colour set aside by cluster_teams
+    odd_shirts: dict[str, int] = field(default_factory=dict)  # segments per kit taken out by set_aside_odd_shirts
 
 
 # A football team has at most 11 players on the pitch. A kit group seen with more people than that on screen
@@ -128,6 +148,39 @@ def crowded_kit_groups(
         if over >= min_frames:
             crowded[key] = {"frames_over_limit": over, "max_on_screen": max(per_frame.values())}
     return crowded
+
+
+# A segment whose shirt (shirt_core) is farther than this from the middle of its kit group is not wearing that kit:
+# an official in black among maroon shirts, a steward, a box that holds different people (Amendment 22). Same unit
+# as the other kit distances; real players reached 28 on the clips this was designed on, officials started at 34.
+MAX_SHIRT_DISTANCE = 30.0
+# Fewer segments than this give no reliable middle.
+MIN_KIT_SEGMENTS = 5
+# There are at most 4 officials to a team's 11 players. If the odd shirts are on screen more than that, the kit
+# itself varies (sun and shade, a poor picture) and shirt colour cannot say who is not a player.
+MAX_ODD_SHARE = 4 / 11
+
+
+def set_aside_odd_shirts(team: TeamResult, shirts: dict[str, list[np.ndarray]], presence: dict[str, float]) -> None:
+    """Leave segments whose shirt is far from the rest of their kit group unresolved. Changes ``team`` in place.
+
+    It only ever takes a segment out of a group, so it cannot create a wrong one. ``shirts`` are shirt_core
+    colours per track; ``presence`` is the observed frames per track.
+    """
+    if team.status != "resolved":
+        return
+    for kit in ("team_a", "team_b"):
+        ids = [t for t, (g, _) in team.assignments.items() if g == kit and len(shirts.get(t, [])) >= MIN_FEATURES_PER_TRACK]
+        if len(ids) < MIN_KIT_SEGMENTS:
+            continue
+        X = np.stack([np.median(np.stack(shirts[t]), axis=0) for t in ids]) * LAB_WEIGHTS
+        far = np.linalg.norm(X - np.median(X, axis=0), axis=1) > MAX_SHIRT_DISTANCE
+        seen = np.array([presence.get(t, 1.0) for t in ids])
+        if not far.any() or seen[far].sum() > MAX_ODD_SHARE * seen[~far].sum():
+            continue
+        for t in (t for t, odd in zip(ids, far) if odd):
+            team.assignments[t] = ("unresolved", team.assignments[t][1])
+        team.odd_shirts[kit] = int(far.sum())
 
 
 def _lab_to_bgr(lab: np.ndarray) -> tuple[int, int, int]:
