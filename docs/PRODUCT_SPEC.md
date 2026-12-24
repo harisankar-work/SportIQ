@@ -1448,3 +1448,11 @@ The project owner asked for insights: what the numbers say about the clip, and n
 - **What was tried and dropped.** Who started to run first: a track segment can begin in the middle of a run. How far a runner got from the nearest opponent: somebody SportIQ missed may have been nearer.
 - **Not allowed.** Insights never say why something happened, name an event such as a goal, or judge a player or team. Text that does so in a video is the narrator's.
 - **Unchanged.** Distance covered, top speed in the match, possession, passes, ratings and xG stay out.
+
+## Amendment 27 (24 Dec 2026): the long run, and no before-and-after count
+
+The project owner asked for two more insights. One was built and one was tried and left out.
+
+- **A long run** (`long_run`): the run that could be followed for the longest, from `kept_up_seconds` (Amendment 25), when it lasted at least 3.2 s, which is two measured stretches. It is worded "at least", and the text says that others may have run for longer. It is never called the longest run in the clip: a track segment can begin or end in the middle of a run. It stays a time and is never turned into metres.
+- **Left out: running before and after a marked moment.** The idea was to compare how many people of each kit were running on each side of a user's event marker. On the World Cup clip, about eight yellow players are in the picture before the penalty, standing in a line close to the red ones, and SportIQ followed two of them at a time. After it, up to eight could be measured at a time. Such a count would compare different people. People stand close together before every penalty, corner and free kick, so this needs a detector and tracker that hold up in crowds first.
+- `metrics.insights` now holds at most five facts. Everything else in Amendment 26 stays.

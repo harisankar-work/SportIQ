@@ -406,16 +406,21 @@ Amendment 25, checked in the same two places as the section above (`sportiq-runs
 
 ## Insights from the runs (24 Dec 2026)
 
-Amendment 26, `sportiq-insights 1.0.0`, on the same two clips.
+Amendments 26 and 27, `sportiq-insights 1.1.0`, on the same two clips.
 
 | Insight | World Cup clip | Synthetic clip (true positions known) |
 |---|---|---|
 | Running or not, person by person | 13 people counted at 14.8 s; 10 could be measured again and all 10 agreed | 1,750 of 1,753 right when the true pace was more than 1.5 km/h from the 14.4 km/h limit |
 | The same, close to the limit | Two of the ten were within 1.5 km/h of it (14.0 and 14.6) | 240 of 289 right |
 | Two stayed within N m | Said 7 m; at most 4.1 m apart in the 8 of 10 pictures that could be measured again | No pair near enough to test |
+| One kept running for at least N s | Said 4.6 s; all 7 of its 1.6 s stretches that could be measured again were runs too, the slowest at 18.2 km/h | No run reached the 3.2 s it needs. Of all 14 times, 13 were no longer than the truth |
 | Towards the goal, ended in the box | 6 of 7 and 4 of 7, from the distances and areas checked above | Not reported: neither was most of the runs |
 
 So "5 of 7 were running" can be one off when somebody moves at about 14 km/h. The contrast on the World Cup clip, 5 of 7 against 0 of 6, is much larger than that: the red players who could be measured again moved at 3 to 6 km/h.
+
+**A long run is not "the longest".** On the synthetic clip the longest time SportIQ reported was 2.6 s, while two other drawn players really ran for 5.2 and 6.9 s and were followed for 2.4 and 1.6 s of it. So the text says "at least" and that others may have run for longer.
+
+**Tried and left out: before and after a marked moment.** On the World Cup clip, before the penalty, at most 2 yellow players were followed and measured at a time, while about eight are in the picture, standing in a line close to the red ones. After it, up to 8 could be measured. A before-and-after count would compare different people.
 
 **What this leaves out.** One real clip and one calibration, looked at during development. A person in the wrong kit would count for the wrong side.
 

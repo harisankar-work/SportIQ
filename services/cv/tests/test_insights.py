@@ -1,4 +1,4 @@
-"""Insights put together from the measured runs (Amendment 26)."""
+"""Insights put together from the measured runs (Amendments 26 and 27)."""
 
 import numpy as np
 import pytest
@@ -58,6 +58,19 @@ def test_two_that_run_side_by_side(gap, together):
 def test_runs_in_different_kits_are_not_together():
     pair = [_track(_line(20), "shot_001_track_01", team="team_a"), _track(_line(20, start=(44, 28)), "shot_001_track_02", team="team_b")]
     assert "ran_together" not in _insights(pair)[1]
+
+
+def test_the_longest_run_needs_two_stretches_and_a_known_kit():
+    run = lambda s, **kw: {"kept_up_seconds": s, "kept_up_from": 1.0, "team_cluster": "team_b", "speed_kmh": 19, "track_id": f"t{s}", "shot_id": "shot_001", **kw}  # noqa: E731
+    assert I._long_run([run(2.6), run(3.0)]) is None and I._long_run([]) is None
+    found = I._long_run([run(3.4), run(4.6), run(9.0, team_cluster="unresolved")])
+    assert (found["track_id"], found["seconds"]) == ("t4.6", 4.6)
+
+
+def test_a_long_run_is_found_from_the_tracks_and_a_short_one_is_not():
+    long = _insights([_track(_line(24, 5.0))])[1]
+    assert 3.2 <= long["long_run"]["seconds"] <= 5.0
+    assert "long_run" not in _insights([_track(_line(12, 5.0))])[1]
 
 
 def test_where_the_runs_went_is_only_said_when_it_is_most_of_them():

@@ -331,6 +331,8 @@ def main() -> dict:
         "kept_up_stretches_that_are_also_a_run": f"{sum(k['also_a_run'] for k in kept)} of {sum(k['stretches'] for k in kept)}, in {len(kept)} of {len(rows)} runs",
         "insights": insights,
         "running_or_not_confirmed": f"{sum((p['second_measurement_kmh'] >= MIN_RUN_KMH) == p['running'] for p in checked)} of {len(checked)} measured again, {len(people)} counted",
+        "long_run_measured_again": next(({"said_at_least_s": v["seconds"], **(r["second_measurement_kept_up"] or {})} for v in insights if v["kind"] == "long_run"
+                                         for r in rows if r["track_id"] == v["track_id"]), None),
         "people_counted": people, "pair_measured_again": pair_again,
         "moments": res["metrics"]["moments"]["value"],
         "if_the_pitch_is_clicked_less_exactly": [click_error(calibration, metric["value"] or [], tracks, p) for p in (3, 6)],

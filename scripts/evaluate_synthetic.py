@@ -392,6 +392,7 @@ def main(detector: str = "pitch_blob") -> dict:
             "max_error_metres_to_goal": max(goal_errors) if goal_errors else None,
             "kept_up_no_longer_than_the_truth": f"{sum(a <= b for a, b in kept)} of {len(kept)} runs",
             "kept_up_seconds_reported_and_true": kept,
+            "longest_reported_is_the_longest_true": max(kept)[1] == max(b for _, b in kept),
         },
         "insights": {
             "method": res["metrics"]["insights"]["method"], "value": insights,
