@@ -152,7 +152,7 @@ def _blend(dst: np.ndarray, layer: np.ndarray, mask: np.ndarray, alpha: float) -
         dst[m] = (dst[m].astype(np.float32) * (1 - alpha) + layer[m].astype(np.float32) * alpha).astype(np.uint8)
 
 
-def pill(img, text, centre_x, bottom_y, bg, fg=WHITE, scale=0.55, thick=1, pad=6):
+def pill(img, text, centre_x, bottom_y, bg, fg=WHITE, scale=0.55, thick=1, pad=6, pointer=True):
     (tw, th), base = cv2.getTextSize(text, FONT, scale, thick)
     bottom_y = max(bottom_y, th + 2 * pad + 2)
     x1 = int(centre_x - tw / 2 - pad)
@@ -172,8 +172,8 @@ def pill(img, text, centre_x, bottom_y, bg, fg=WHITE, scale=0.55, thick=1, pad=6
     cv2.circle(overlay, (x2 - r + ox, y1 + r + oy), r, bg, -1, cv2.LINE_AA)
     cv2.addWeighted(overlay, 0.88, roi, 0.12, 0, roi)
     cv2.putText(img, text, (int(centre_x - tw / 2), int(y2 - pad - 1)), FONT, scale, fg, thick, cv2.LINE_AA)
-    # tag pointer
-    cv2.line(img, (int(centre_x), y2), (int(centre_x), y2 + 5), bg, 2, cv2.LINE_AA)
+    if pointer:
+        cv2.line(img, (int(centre_x), y2), (int(centre_x), y2 + 5), bg, 2, cv2.LINE_AA)
 
 
 def text_colour_for(bg) -> tuple[int, int, int]:

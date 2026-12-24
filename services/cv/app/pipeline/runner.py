@@ -18,7 +18,9 @@ from . import jersey_numbers as JN
 from .detection import build_detector, filter_detections
 from .media import inspect_media
 from .pitch_calibration import CalibrationError, calibrate, image_to_pitch, on_pitch
+from .runs import find_runs
 from . import broadcast as BC
+from . import runs_view as RV
 from .camera_motion import CameraMotionEstimator, PictureShift, ShotMotionSummary
 from .sampling import sample_frames
 from .shot_detection import ShotSegmenter, green_ratio
@@ -420,13 +422,15 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         })
 
     # ---------- team grouping ----------
+    kit_paint = None  # kit colours for the rendered videos
     if enable_team:
         team = _group_kits(stable, features, quality_by_shot, sample_fps,
                            kit_samples)
+        shirt_colours = {t.track_id: [c for _, c in shirts.get(t.track_id, []) if c is not None] for t in stable}
         if kit_samples is None:  # picked kits are the user's decision
-            TC.set_aside_odd_shirts(
-                team, {t.track_id: [c for _, c in shirts.get(t.track_id, []) if c is not None] for t in stable},
-                {t.track_id: float(len(t.observations)) for t in stable})
+            TC.set_aside_odd_shirts(team, shirt_colours, {t.track_id: float(len(t.observations)) for t in stable})
+        if team.status == "resolved":
+            kit_paint = {**team.cluster_colors_bgr, **TC.shirt_colours_bgr(team, shirt_colours)}
     else:
         team = None
 
@@ -617,6 +621,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         "possession_percentage": M.unsupported(),
         "pass_count": M.unsupported(),
         "distance_covered_m": M.unsupported("requires_validated_calibration_and_motion_compensation"),
+        "runs": find_runs(track_rows, shot_rows, frame_size, sample_fps),
         "top_speed_kmh": M.unsupported("requires_validated_calibration_and_motion_compensation"),
         "player_ratings": M.unsupported("out_of_scope"),
     }
@@ -744,7 +749,9 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
 
     results["artifacts"]["broadcast_video_url"] = None
     results["artifacts"]["tactical_snapshot_url"] = None
+    results["artifacts"]["runs_view_url"] = None
     results["broadcast"] = {"status": "disabled"}
+    results["runs_view"] = {"status": "disabled"}
     if enable_broadcast:
         def render_progress(seconds: float) -> None:
             share = min(1.0, seconds / duration) if duration > 0 else 0.0
@@ -754,7 +761,7 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
         render_progress(0.0)
         try:
             out = BC.render_broadcast(
-                path, out_dir, results, team.cluster_colors_bgr if team and team.status == "resolved" else None,
+                path, out_dir, results, kit_paint,
                 cameras, frame_size, info.fps, is_demo=is_demo_video, check_cancel=check_cancel,
                 on_progress=render_progress,
             )
@@ -772,6 +779,17 @@ def run_analysis(repo: Repository, settings: Settings, analysis_id: str) -> dict
             raise
         except Exception as exc:  # rendering is optional; never fail the analysis for it
             results["broadcast"] = {"status": "failed", "reason": type(exc).__name__}
+        repo.update_progress(analysis_id, "rendering", "Rendering the runs view.", 97)
+        try:
+            out = RV.render_runs(path, out_dir, results, kit_paint, cameras, frame_size, info.fps, check_cancel=check_cancel)
+            rendered = out.pop("path")
+            results["runs_view"] = out
+            if rendered is not None:
+                results["artifacts"]["runs_view_url"] = f"/api/v1/artifacts/{analysis_id}/{rendered.name}"
+        except AnalysisCancelled:
+            raise
+        except Exception as exc:
+            results["runs_view"] = {"status": "failed", "reason": type(exc).__name__}
     results["analysis"]["processing_seconds"] = round(time.perf_counter() - t0, 2)
     return results
 

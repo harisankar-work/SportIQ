@@ -173,7 +173,7 @@ export function PitchCalibrator({ results, open, onClose }: { results: Results; 
             </ul>
             <p className={`text-xs ${validation.ok ? "text-good" : "text-muted"}`}>{validation.ok ? `${points.length} landmarks: ready.` : validation.reason}</p>
             {validation.ok && points.length === 4 && (
-              <p className="text-xs text-limited">Four landmarks always fit exactly, so the fit can&apos;t be checked. Add a fifth so SportIQ can verify it.</p>
+              <p className="text-xs text-limited">Four landmarks always fit exactly, so the fit can&apos;t be checked. Add a fifth so SportIQ can verify it and measure running speeds.</p>
             )}
             {error && <ErrorNote>{error}</ErrorNote>}
             <button type="button" disabled={!validation.ok || busy} onClick={submit}

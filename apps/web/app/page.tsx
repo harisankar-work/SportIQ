@@ -17,9 +17,10 @@ const MEASURED = [
   "Observed movement trails",
   "Kit-colour groups, if clearly separable",
   "Shirt numbers, when large enough to read (experimental)",
+  "Running speeds, on shots where you mark the pitch",
   "Shot timeline with excluded segments",
 ];
-const NOT_MEASURED = ["Possession %", "Pass counts", "Distance or speed", "Player identity", "Ratings or xG"];
+const NOT_MEASURED = ["Possession %", "Pass counts", "Distance or match top speed", "Player identity", "Ratings or xG"];
 
 export default function Home() {
   return (

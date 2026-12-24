@@ -28,6 +28,8 @@ data/demo_clips/
 data/demo_video/
 # Frames for scripts/accuracy_test.py (footage; only the marks in data/annotations/ are committed)
 data/accuracy/
+# Pictures of measured runs from scripts/run_speed_test.py (footage)
+data/run_speed/
 # Detector weights fetched by scripts/fetch_models.py (licence-checked, never committed)
 data/models/
 

@@ -135,7 +135,11 @@ On an analysis page, name the two kit groups and paste each squad ("9 Karim Benz
 
 `/tag` takes a YouTube link and opens `/tag/<videoId>`: the video plays in YouTube's IFrame Player API (privacy-enhanced host), and keyboard shortcuts tag the current playback time. G goal, S shot, V save, H big chance, C corner, K free kick, F foul, O offside, Y/R cards, U substitution, M key moment; A/B/N choose the side; digits add a shirt number; Space, ← and → control playback; Ctrl/⌘+Z undoes. Tags can be edited, nudged ±1 s and clicked on a timeline to seek. The page shows a running score and per-side counts and exports CSV or JSON. Tags are saved in the browser's local storage only; the server never receives them. Logic and validation live in `apps/web/lib/tags.ts`.
 
-**Deliberately not measured:** possession, passes, distance, speed, player identity, ratings and xG. Highlights cannot support them. See [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) §7.
+### Runs and running speeds
+
+Mark five or more pitch points on a wide shot ("Mark the pitch" on the analysis page) and re-run. The new analysis adds a **Runs** card: a video with the pitch darkened and each tracked person's last steps painted on the grass, and a list of runs with their speed. A speed is the average over the fastest 1.6 seconds of a track segment. It is left out when positions are missing or uneven, or when the calibration can't be checked, and it is never a player's top speed in the match. On the one clip tested, a second measurement of the same seven runs came within 2 km/h of the speed shown each time ([docs/EVALUATION.md](docs/EVALUATION.md), spec Amendment 23).
+
+**Deliberately not measured:** possession, passes, distance, top speed in a match, player identity, ratings and xG. Highlights cannot support them. See [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) §7.
 
 ## Repository layout
 
@@ -144,10 +148,11 @@ apps/web/            Next.js 16 (App Router, TypeScript, Tailwind 4) UI
 services/cv/         FastAPI + OpenCV pipeline, SQLite job store, background worker
   app/pipeline/      media, sampling, shot_detection, detection, tracking,
                      team_clustering, jersey_numbers, pitch_calibration, camera_motion,
-                     broadcast, metrics, annotation, runner
+                     broadcast, runs, runs_view, metrics, annotation, runner
   app/demo/          synthetic, rights-free demo clip generator (with ground truth)
   tests/             pytest unit + integration tests
-scripts/             evaluate_synthetic.py, accuracy_test.py, tracking_test.py, run_demo.py,
+scripts/             evaluate_synthetic.py, accuracy_test.py, tracking_test.py,
+                     run_speed_test.py, run_demo.py,
                      fetch_models.py, fetch_demo_clips.py, render_tracking_video.py
 docs/                product spec, model card, evaluation, data sources, privacy & rights
 data/                samples/ and annotations/ (rights-cleared material only)
@@ -179,7 +184,7 @@ To analyse a demo clip, run this in the codespace's terminal (or upload your own
 services/cv/.venv/bin/python scripts/fetch_demo_clips.py --analyse http://127.0.0.1:8000 --only wc22_valencia --no-broadcast
 ```
 
-`--no-broadcast` skips the broadcast view video, which can take as long as the analysis itself; on the upload page, untick **Render the broadcast view video** for the same.
+`--no-broadcast` skips the broadcast view and runs videos, which can take as long as the analysis itself; on the upload page, untick **Render the broadcast view and runs videos** for the same.
 
 **Cost.** GitHub Free accounts get 120 core-hours of Codespaces a month (60 hours on the default 2-core machine, 30 on a 4-core one) and 15 GB-month of storage. Without a payment method on your account, GitHub stops your codespaces when the allowance is used up instead of charging you ([GitHub's billing page](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)). A codespace stops by itself after 30 minutes without activity; stop it from **Code → Codespaces** when you are done, and delete it when you no longer need it, since stored codespaces count against the storage allowance.
 

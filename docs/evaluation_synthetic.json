@@ -74,6 +74,21 @@
     "p90_error_m": 1.58,
     "max_error_m": 1.72
   },
+  "running_speeds": {
+    "method": "sportiq-runs 1.0.0",
+    "note": "Drawn players on known paths, with the generator's landmarks as calibration. Says nothing about real footage.",
+    "runs_reported": 14,
+    "runs_on_one_player_throughout": 14,
+    "median_error_kmh": 0.3,
+    "max_error_kmh": 1.5
+  },
+  "runs_view_render": {
+    "status": "rendered",
+    "renderer": "sportiq-runs-view 1.0.0",
+    "codec": "VP80",
+    "fps": 12.5,
+    "frames": 413
+  },
   "broadcast_render": {
     "status": "rendered",
     "renderer": "sportiq-broadcast 1.0.1",
@@ -92,10 +107,10 @@
     "coverage_ratio": 0.825
   },
   "runtime": {
-    "seconds": 52.13,
+    "seconds": 103.48,
     "source_seconds": 40.0,
-    "seconds_per_source_minute": 78.2,
-    "includes": "analysis + broadcast-view rendering (VP8 encoding dominates the render)",
+    "seconds_per_source_minute": 155.22,
+    "includes": "analysis + broadcast-view and runs-view rendering (VP8 encoding dominates the render)",
     "machine": "Intel64 Family 6 Model 197 Stepping 2, GenuineIntel \u00b7 Windows 11 \u00b7 Python 3.12.10"
   }
 }

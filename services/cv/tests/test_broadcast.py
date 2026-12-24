@@ -166,7 +166,21 @@ def test_demo_broadcast_render_with_calibration(client_factory, demo_clip):
     b = res["broadcast"]
     assert b["status"] == "rendered" and b["mini_map"] == "calibrated_shots_only"
     assert b["snapshot"]["team_shape_visible"]["team_a"]["visible_players"] >= 3
-    for key in ("broadcast_video_url", "tactical_snapshot_url"):
+    # the runs view shows the four calibrated shots only, and the speeds match the generator's known paths
+    assert res["runs_view"]["status"] == "rendered"
+    placed = sum(s["end_seconds"] - s["start_seconds"] for s in calibrated)
+    assert abs(res["runs_view"]["frames"] - placed * res["runs_view"]["fps"]) <= 10
+    runs = res["metrics"]["runs"]
+    assert runs["status"] == "available" and len(runs["value"]) >= 8
+    path = {(round(f["timestamp_seconds"], 2), b["gt_id"]): b["pitch_xy_m"] for f in truth["frames"] for b in f["boxes"]}
+    for run in runs["value"]:
+        obs = [o for o in next(t for t in res["tracks"] if t["track_id"] == run["track_id"])["observations"]
+               if o["pitch_xy_m"] and run["start_seconds"] - 1e-3 <= o["timestamp_seconds"] <= run["end_seconds"] + 1e-3]
+        t0, t1 = (round(o["timestamp_seconds"], 2) for o in (obs[0], obs[-1]))
+        who = min((g for t, g in path if t == t0), key=lambda g: np.linalg.norm(np.subtract(path[t0, g], obs[0]["pitch_xy_m"])))
+        true_kmh = 3.6 * np.linalg.norm(np.subtract(path[t1, who], path[t0, who])) / (t1 - t0)
+        assert abs(run["speed_kmh"] - true_kmh) < 3
+    for key in ("broadcast_video_url", "tactical_snapshot_url", "runs_view_url"):
         r = client.get(res["artifacts"][key])
         assert r.status_code == 200 and len(r.content) > 10_000
     cap = cv2.VideoCapture(str(client.repo.artifact_path(a["analysis_id"], "broadcast.webm")))
@@ -185,6 +199,8 @@ def test_uncalibrated_upload_renders_without_minimap(client_factory, short_clip)
     assert res["broadcast"]["status"] == "rendered"
     assert res["broadcast"]["mini_map"] == "no_calibrated_shots"
     assert res["artifacts"]["tactical_snapshot_url"] is None
+    assert res["runs_view"]["status"] == "no_calibrated_shots" and res["artifacts"]["runs_view_url"] is None
+    assert res["metrics"]["runs"]["value"] is None and res["metrics"]["runs"]["status"] == "requires_pitch_calibration"
     assert all(o["pitch_xy_m"] is None for t in res["tracks"] for o in t["observations"])
 
 
@@ -194,7 +210,7 @@ def test_broadcast_can_be_switched_off(client_factory, short_clip):
     a = client.post("/api/v1/analyses", json={"video_id": v["video_id"], "config": {"enable_broadcast_render": False}}).json()
     process_one(client.repo, client.app.state.settings)
     res = client.get(f"/api/v1/analyses/{a['analysis_id']}/results").json()
-    assert res["broadcast"] == {"status": "disabled"}
+    assert res["broadcast"] == {"status": "disabled"} and res["runs_view"] == {"status": "disabled"}
     assert res["artifacts"]["broadcast_video_url"] is None
 
 

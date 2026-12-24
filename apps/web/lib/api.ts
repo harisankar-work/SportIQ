@@ -170,7 +170,9 @@ export interface Results {
     results_json_url: string;
     broadcast_video_url?: string | null;
     tactical_snapshot_url?: string | null;
+    runs_view_url?: string | null;
   };
+  runs_view?: { status: "rendered" | "disabled" | "failed" | "writer_unavailable" | "no_calibrated_shots" };
   broadcast?: {
     status: "rendered" | "disabled" | "failed" | "writer_unavailable";
     renderer?: string;

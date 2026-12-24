@@ -1205,7 +1205,7 @@ Decided by the project owner. YouTube links previously only opened a preview, wh
 - Calibration UI on the analysis page: click four or more landmarks on a wide shot; the calibration starts a new analysis. Wide shots only (`rejected_not_wide` otherwise). Four-point calibrations are flagged `fit_check: "unverified_minimum_points"`.
 - The synthetic demo passes the generator's exact landmarks (`calibration_source: "demo_generator"`) and the UI says so. Uploads never receive generated calibrations.
 
-**Still excluded.** Distance, speed, possession, passes and pitch control remain out of scope. Mini-map zones are "nearest visible player", clipped to the camera's field of view, and team width/depth are reported only for visible players with that caveat.
+**Still excluded.** Distance, speed (except short runs, Amendment 23), possession, passes and pitch control remain out of scope. Mini-map zones are "nearest visible player", clipped to the camera's field of view, and team width/depth are reported only for visible players with that caveat.
 
 
 ## Amendment 4 (22 Dec 2026): real match analysis from StatsBomb open data
@@ -1404,3 +1404,15 @@ On the World Cup demo clip the referee and an assistant referee, both in black, 
 - **Results.** `team_activity.odd_shirts` counts the segments set aside per kit, and a limitation says so.
 - **What it does not do.** Officials in a colour really close to a kit still join it, and a short segment of a real player can be left out.
 - **The label.** The mini-map in the broadcast view said "LIVE MAP". Nothing in SportIQ is live, so it now says "PITCH MAP".
+
+## Amendment 23 (24 Dec 2026): running speeds and the runs view
+
+Until now no speed was reported from video. The spec allowed one only with a validated calibration and camera movement taken into account. The pitch map now has both on calibrated shots, so one narrow speed is added.
+
+- **What is reported.** `metrics.runs`: for each stable track segment, the average speed over its fastest 1.6 s, if that is at least 14.4 km/h. One number per segment, rounded to 1 km/h. It is not a top speed, and speeds are never added up into a distance.
+- **When there is none.** The value is `null` with a status, never 0, if the shot has no calibration, if the calibration has only four points (they always fit, so it can't be checked), if its points are off by more than 0.5 m on average, or if fewer than 5 pictures a second were analysed.
+- **What is left out.** Stretches with more than 15% of positions missing or a gap over 0.45 s, positions scattered more than 0.30 m around a smooth path, any step faster than 12 m/s, and boxes touching the edge of the picture. `left_out` counts the segments by reason.
+- **The check.** `scripts/run_speed_test.py` measures every reported run a second time without SportIQ's boxes or carried calibration, and writes `docs/evaluation_run_speed.json`. `scripts/evaluate_synthetic.py` compares runs with the known speeds of the synthetic clip. The limits above were set before that measurement, except the 0.5 m one, which was added afterwards as an extra safeguard and changed no result.
+- **The runs view.** `runs_view.webm` darkens the pitch, keeps people and lines lit, paints the last steps of each stable segment on the grass and labels reported runs while they happen. Calibrated shots only. Paths are cut where a box jumps. Someone SportIQ missed stays lit but has no ring. It is made together with the broadcast view video and can't fail an analysis.
+- **Kit colours in videos.** Both videos now take each kit's colour from the shirts (the second colour of Amendment 22), because the colour used for grouping is mixed with grass. Grouping is unchanged.
+- **Unchanged.** Distance, top speed in the match, possession, passes, ratings and xG stay out. Areas controlled by each team are not drawn, because one missed player makes them wrong.
