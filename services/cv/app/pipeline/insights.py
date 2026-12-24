@@ -1,8 +1,9 @@
-"""What the measured runs say about the clip, as a few checked facts (Amendment 26).
+"""What the measured runs say about the clip, as a few checked facts (Amendments 26 and 27).
 
 Nothing new is measured here: each insight combines numbers from runs.py and is left out when they can't carry it. Every
 "x of y" is about the people who could be measured, never about the whole team, and says so wherever it is shown.
-Left out on purpose: who started to run first (a track segment can begin in the middle of a run) and how far
+Left out on purpose: how many were running before and after a marked moment (people standing close together are often missed,
+so the two counts are of different people), who started to run first (a track segment can begin in the middle of a run) and how far
 a runner got from the nearest opponent (somebody SportIQ missed may have been nearer).
 """
 
@@ -15,7 +16,7 @@ import numpy as np
 
 from .runs import MAX_OVERLAP, POSITION_ERROR_M, overlap, pace_stretches, usable_shots
 
-METHOD = "sportiq-insights 1.0.0"
+METHOD = "sportiq-insights 1.1.0"
 TEAMS = ("team_a", "team_b")
 HOLD = 3  # analysed pictures in a row
 MIN_MEASURED = 5  # people of each kit whose pace is known, before the two kits are compared
@@ -23,6 +24,7 @@ MIN_RUNNERS = 3
 MIN_SHARE_GAP = 0.5  # one kit's share of runners must be this much larger than the other's
 MIN_TOGETHER_S = 1.6
 MAX_TOGETHER_M = 10
+MIN_LONG_RUN_S = 3.2  # two measured stretches of 1.6 s, one after the other
 MIN_RUNS = 3  # fewer runs than this are not summed up
 MIN_CLOSER_M = 2.0  # "towards the goal": nearer to it by more than the rounding and the calibration can explain
 
@@ -98,6 +100,16 @@ def _together(runs: list[dict], tracks: dict, interval: float) -> dict | None:
     return best
 
 
+def _long_run(runs: list[dict]) -> dict | None:
+    """The run that could be followed for the longest. Somebody else may have run for longer: a time is only ever "at least"."""
+    known = [r for r in runs if r["team_cluster"] in TEAMS and r["kept_up_seconds"] >= MIN_LONG_RUN_S]
+    if not known:
+        return None
+    r = max(known, key=lambda r: (r["kept_up_seconds"], r["speed_kmh"]))
+    return {"kind": "long_run", "team_cluster": r["team_cluster"], "track_id": r["track_id"], "seconds": r["kept_up_seconds"],
+            "timestamp_seconds": r["kept_up_from"], "shot_id": r["shot_id"]}
+
+
 def _where(runs: list[dict]) -> list[dict]:
     """How many of the reported runs went towards the goal, and how many ended in a penalty area."""
     out, first = [], min((r["start_seconds"] for r in runs), default=0.0)
@@ -119,6 +131,6 @@ def find_insights(track_rows: list[dict], shot_rows: list[dict], runs: dict, fra
         return {**out, "status": status}
     interval, found = 1.0 / sample_fps, runs.get("value") or []
     value = [_contrast(pace_timeline(track_rows, usable, frame_size, sample_fps), interval),
-             _together(found, {r["track_id"]: r for r in track_rows}, interval), *_where(found)]
+             _together(found, {r["track_id"]: r for r in track_rows}, interval), _long_run(found), *_where(found)]
     value = [v for v in value if v]
     return {**out, "value": value or None, "status": "available" if value else "nothing_clear"}

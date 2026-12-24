@@ -1,4 +1,4 @@
-// Running speeds (PRODUCT_SPEC Amendments 23 to 26). Pure functions; tested in tests/runs.test.ts.
+// Running speeds (PRODUCT_SPEC Amendments 23 to 27). Pure functions; tested in tests/runs.test.ts.
 
 export interface Run {
   track_id: string;
@@ -123,6 +123,8 @@ export function insightsFrom(metric: Metric | undefined): Insight[] {
       }
       case "ran_together":
         return [{ ...at, text: `Two from ${kitName(v.team_cluster)} ran together for at least ${Number(v.seconds).toFixed(1)} s.`, detail: `Never more than ${v.within_m} m apart.` }];
+      case "long_run":
+        return [{ ...at, text: `One from ${kitName(v.team_cluster)} kept running for at least ${Number(v.seconds).toFixed(1)} s.`, detail: "The longest run SportIQ could follow. Others may have run for longer." }];
       case "towards_goal":
         return [{ ...at, text: `${v.runs} of ${v.of} measured runs went towards the goal.`, detail: "They ended at least 2 m nearer to it." }];
       case "ended_in_box":

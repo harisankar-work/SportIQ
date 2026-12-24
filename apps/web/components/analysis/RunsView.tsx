@@ -4,7 +4,7 @@ import { apiUrl, fmtSeconds, type Results } from "@/lib/api";
 import { insightsFrom, noRunsText, runDetails, runLabel, runMore, runsFrom, teamMoments } from "@/lib/runs";
 import { Card, InfoTip, SectionTitle } from "../ui";
 
-/** The runs painted on the grass, and the speeds that could be measured (Amendments 23 to 26). Calibrated shots only. */
+/** The runs painted on the grass, and the speeds that could be measured (Amendments 23 to 27). Calibrated shots only. */
 export function RunsView({ results, onCalibrate, onSeek }: { results: Results; onCalibrate: () => void; onSeek: (t: number, trackId?: string) => void }) {
   const metric = results.metrics.runs;
   if (!metric) return null; // an analysis from before this feature

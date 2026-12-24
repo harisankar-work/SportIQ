@@ -1,5 +1,5 @@
 {
-  "made_at": "2026-12-24T11:54:19+00:00",
+  "made_at": "2026-12-24T13:57:26+00:00",
   "pipeline_version": "0.1.0",
   "method": "sportiq-runs 1.2.0",
   "clip": "wc22_valencia.webm",
@@ -55,6 +55,14 @@
       "shot_id": "shot_001"
     },
     {
+      "kind": "long_run",
+      "team_cluster": "team_b",
+      "track_id": "shot_001_track_33",
+      "seconds": 4.6,
+      "timestamp_seconds": 17.014,
+      "shot_id": "shot_001"
+    },
+    {
       "kind": "towards_goal",
       "runs": 6,
       "of": 7,
@@ -68,6 +76,12 @@
     }
   ],
   "running_or_not_confirmed": "10 of 10 measured again, 13 counted",
+  "long_run_measured_again": {
+    "said_at_least_s": 4.6,
+    "stretches": 7,
+    "also_a_run": 7,
+    "slowest_kmh": 18.2
+  },
   "people_counted": [
     {
       "track_id": "shot_001_track_12",

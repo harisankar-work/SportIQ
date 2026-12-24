@@ -68,6 +68,13 @@ test("insights say who was counted, and never speak for the whole team", () => {
   assert.deepEqual(insightsFrom(undefined), []);
 });
 
+test("a long run is worded at least, and doesn't claim to be the longest of everybody", () => {
+  const [i] = insightsFrom({ value: [{ kind: "long_run", team_cluster: "team_b", track_id: "shot_001_track_33", seconds: 4.6, timestamp_seconds: 17, shot_id: "shot_001" }] });
+  assert.equal(i.text, "One from Kit B kept running for at least 4.6 s.");
+  assert.match(i.detail, /Others may have run for longer/);
+  assert.equal(i.timestamp_seconds, 17);
+});
+
 test("team moments say at least, and leave out what is missing", () => {
   const value = { team_a: { running_together: null, in_penalty_area: { at_least: 4, timestamp_seconds: 13.2 } }, team_b: { running_together: { at_least: 4, timestamp_seconds: 14.6 }, in_penalty_area: null } };
   const list = teamMoments({ value });
