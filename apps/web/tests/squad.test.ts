@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  emptySquads, formatSquad, kitLabel, lookupName, normaliseSquads, parseMatchRef, parseSquad, playersFromLineup,
+  emptySquads, formatSquad, kitLabel, kitNames, lookupName, normaliseSquads, parseMatchRef, parseSquad, playersFromLineup,
 } from "../lib/squad.ts";
 
 test("parses common squad-list formats", () => {
@@ -72,4 +72,13 @@ test("StatsBomb lineups become squad players, nickname first", () => {
     { player_name: "Bad Number", player_nickname: null, jersey_number: 0 },
   ]);
   assert.deepEqual(p, { "10": "Lionel Messi", "11": "Ángel Fabián Di María Hernández" });
+});
+
+test("kits are called by the user's team name, or by their letter until there is one", () => {
+  const s = emptySquads();
+  assert.deepEqual(kitNames(null), { team_a: "Kit A", team_b: "Kit B" });
+  s.team_b.team = "Ecuador ";
+  assert.deepEqual(kitNames(s), { team_a: "Kit A", team_b: "Ecuador" });
+  s.team_a.team = "ecuador";
+  assert.deepEqual(kitNames(s), { team_a: "ecuador (kit A)", team_b: "Ecuador (kit B)" });
 });

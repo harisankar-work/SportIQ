@@ -19,8 +19,13 @@ export interface Run {
   kept_up_seconds?: number;
 }
 
+/** What to call each kit. The user's team names from this browser (`kitNames` in squad.ts), or "Kit A" and "Kit B". */
+export type KitNames = Record<"team_a" | "team_b", string>;
+const KIT_LETTERS: KitNames = { team_a: "Kit A", team_b: "Kit B" };
+const nameOf = (team: unknown, names: KitNames) => (team === "team_a" || team === "team_b" ? names[team] : "Kit not known");
+
 export interface TeamMoment {
-  kit: "Kit A" | "Kit B";
+  kit: string;
   text: string;
   timestamp_seconds: number;
 }
@@ -56,9 +61,8 @@ export function noRunsText(status: string | undefined): string {
 }
 
 /** "Kit B, segment 21": a track segment, never a player. */
-export function runLabel(run: Run): string {
-  const kit = run.team_cluster === "team_a" ? "Kit A" : run.team_cluster === "team_b" ? "Kit B" : "Kit not known";
-  return `${kit}, segment ${run.track_id.split("_").pop()?.replace(/^0+(?=\d)/, "") ?? run.track_id}`;
+export function runLabel(run: Run, names: KitNames = KIT_LETTERS): string {
+  return `${nameOf(run.team_cluster, names)}, segment ${run.track_id.split("_").pop()?.replace(/^0+(?=\d)/, "") ?? run.track_id}`;
 }
 
 const AREAS: Record<string, string> = { penalty_area: "the penalty area", middle: "the middle", wing: "the wing", off_the_pitch: "off the pitch" };
@@ -91,13 +95,13 @@ const KINDS: [string, (n: number) => string][] = [
 ];
 
 /** The busiest moments of each kit, in the order they are listed on the page. Missing numbers are left out, not shown as 0. */
-export function teamMoments(metric: Metric | undefined): TeamMoment[] {
+export function teamMoments(metric: Metric | undefined, names: KitNames = KIT_LETTERS): TeamMoment[] {
   const value = metric?.value as Record<string, Record<string, { at_least: number; timestamp_seconds: number } | null> | undefined> | null | undefined;
   if (!value || typeof value !== "object") return [];
   return (["team_a", "team_b"] as const).flatMap((team) =>
     KINDS.flatMap(([kind, words]) => {
       const m = value[team]?.[kind];
-      return m ? [{ kit: team === "team_a" ? ("Kit A" as const) : ("Kit B" as const), text: words(m.at_least), timestamp_seconds: m.timestamp_seconds }] : [];
+      return m ? [{ kit: names[team], text: words(m.at_least), timestamp_seconds: m.timestamp_seconds }] : [];
     }),
   );
 }
@@ -122,7 +126,8 @@ export function afterMarker(
   metric: Metric | undefined,
   shots: { shot_id: string; start_seconds: number; end_seconds: number }[],
   t: number,
-): { seconds: number; kits: { kit: "Kit A" | "Kit B"; text: string }[] } | null {
+  names: KitNames = KIT_LETTERS,
+): { seconds: number; kits: { kit: string; text: string }[] } | null {
   const rows = (metric as { over_time?: OverTime[] } | undefined)?.over_time;
   const shot = shots.find((s) => t >= s.start_seconds && t < s.end_seconds);
   if (!Array.isArray(rows) || !shot) return null;
@@ -134,7 +139,7 @@ export function afterMarker(
     const most = (n: number[]) => Math.max(0, ...n.filter((_, i) => row.timestamps[i] >= t - 1e-3 && row.timestamps[i] <= end + 1e-3));
     const [inside, running] = [most(row.in_penalty_area), most(row.running_together)];
     const parts = [inside >= 2 ? `at least ${inside} in one penalty area` : "", running >= 2 ? `at least ${running} running at once` : ""].filter(Boolean);
-    return parts.length ? [{ kit: kitName(team) as "Kit A" | "Kit B", text: parts.join(", ") }] : [];
+    return parts.length ? [{ kit: names[team], text: parts.join(", ") }] : [];
   });
   return kits.length ? { seconds: Math.floor((end - t) * 10 + 1e-6) / 10, kits: kits.reverse() } : null;
 }
@@ -145,23 +150,21 @@ export interface Insight {
   timestamp_seconds: number;
 }
 
-const kitName = (team: unknown) => (team === "team_a" ? "Kit A" : "Kit B");
-
 /** The insights as sentences, in the order the analysis gives them. Kinds this version doesn't know are left out. */
-export function insightsFrom(metric: Metric | undefined): Insight[] {
+export function insightsFrom(metric: Metric | undefined, names: KitNames = KIT_LETTERS): Insight[] {
   if (!Array.isArray(metric?.value)) return [];
   return (metric.value as Record<string, unknown>[]).flatMap((v): Insight[] => {
     const at = { timestamp_seconds: Number(v.timestamp_seconds) };
     switch (v.kind) {
       case "more_running": {
-        const other = v.team_cluster === "team_a" ? "Kit B" : "Kit A";
+        const other = names[v.team_cluster === "team_a" ? "team_b" : "team_a"];
         const rest = v.other_running === 0 ? `None of the ${v.other_measured} from ${other} were` : `${v.other_running} of ${v.other_measured} from ${other} were`;
-        return [{ ...at, text: `${v.running} of ${v.measured} from ${kitName(v.team_cluster)} were running. ${rest}.`, detail: "Of the people whose pace could be measured at that moment." }];
+        return [{ ...at, text: `${v.running} of ${v.measured} from ${nameOf(v.team_cluster, names)} were running. ${rest}.`, detail: "Of the people whose pace could be measured at that moment." }];
       }
       case "ran_together":
-        return [{ ...at, text: `Two from ${kitName(v.team_cluster)} ran together for at least ${Number(v.seconds).toFixed(1)} s.`, detail: `Never more than ${v.within_m} m apart.` }];
+        return [{ ...at, text: `Two from ${nameOf(v.team_cluster, names)} ran together for at least ${Number(v.seconds).toFixed(1)} s.`, detail: `Never more than ${v.within_m} m apart.` }];
       case "long_run":
-        return [{ ...at, text: `One from ${kitName(v.team_cluster)} kept running for at least ${Number(v.seconds).toFixed(1)} s.`, detail: "The longest run SportIQ could follow. Others may have run for longer." }];
+        return [{ ...at, text: `One from ${nameOf(v.team_cluster, names)} kept running for at least ${Number(v.seconds).toFixed(1)} s.`, detail: "The longest run SportIQ could follow. Others may have run for longer." }];
       case "towards_goal":
         return [{ ...at, text: `${v.runs} of ${v.of} measured runs went towards the goal.`, detail: "They ended at least 2 m nearer to it." }];
       case "ended_in_box":

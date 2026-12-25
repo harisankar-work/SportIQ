@@ -97,6 +97,17 @@ test("after a marker: the most seen in the next three seconds of the same shot",
   assert.equal(afterMarker(undefined, shots, 5.5), null);
 });
 
+test("the user's team names replace Kit A and Kit B", () => {
+  const names = { team_a: "Qatar", team_b: "Ecuador" };
+  assert.equal(runLabel(run(), names), "Ecuador, segment 7");
+  assert.equal(runLabel(run({ team_cluster: null }), names), "Kit not known, segment 7");
+  const value = [{ kind: "more_running", team_cluster: "team_b", running: 5, measured: 7, other_running: 0, other_measured: 6, timestamp_seconds: 14.8, shot_id: "shot_001" }];
+  assert.equal(insightsFrom({ value }, names)[0].text, "5 of 7 from Ecuador were running. None of the 6 from Qatar were.");
+  assert.equal(teamMoments({ value: { team_a: { in_penalty_area: { at_least: 4, timestamp_seconds: 13 } } } }, names)[0].kit, "Qatar");
+  const metric = { value: null, over_time: [{ shot_id: "s", team_cluster: "team_b", timestamps: [1], running_together: [0], in_penalty_area: [5] }] };
+  assert.equal(afterMarker(metric, [{ shot_id: "s", start_seconds: 0, end_seconds: 9 }], 0, names)?.kits[0].kit, "Ecuador");
+});
+
 test("team moments say at least, and leave out what is missing", () => {
   const value = { team_a: { running_together: null, in_penalty_area: { at_least: 4, timestamp_seconds: 13.2 } }, team_b: { running_together: { at_least: 4, timestamp_seconds: 14.6 }, in_penalty_area: null } };
   const list = teamMoments({ value });

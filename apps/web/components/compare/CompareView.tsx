@@ -257,7 +257,7 @@ function Pane({ name, results, seek, onTime, onSeek }: { name: string; results: 
         <p className="break-all text-sm text-muted">{results.source.filename} · {when(results.analysis.completed_at)}</p>
         <Link href={`/analysis/${results.analysis_id}`} className="no-print text-sm text-lime underline">Open the full analysis</Link>
       </div>
-      <AnnotatedPlayer results={results} seek={seek} onTime={report} highlight={null} startMuted />
+      <AnnotatedPlayer results={results} squads={squads} seek={seek} onTime={report} highlight={null} startMuted />
       <ShotBar shots={results.shots} markers={markers} duration={duration} time={time} onSeek={onSeek} />
       <div>
         <h3 className="mb-2 text-sm font-semibold">Kit-colour groups</h3>

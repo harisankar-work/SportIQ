@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import { apiUrl, fmtSeconds, type Results } from "@/lib/api";
+import { kitNames, type KitKey, type Squads } from "@/lib/squad";
 import { Card, InfoTip, SectionTitle } from "../ui";
 
 /**
  * The OpenCV-rendered broadcast view (broadcast.webm) and the tactical snapshot.
  * Both are rendered server-side from the uploaded footage and the saved results.
  */
-export function BroadcastView({ results, onCalibrate }: { results: Results; onCalibrate: () => void }) {
+export function BroadcastView({ results, squads, onCalibrate }: { results: Results; squads: Squads; onCalibrate: () => void }) {
   const video = apiUrl(results.artifacts.broadcast_video_url);
   const snapshot = apiUrl(results.artifacts.tactical_snapshot_url);
   const [tab, setTab] = useState<"video" | "snapshot">("video");
@@ -96,7 +97,7 @@ export function BroadcastView({ results, onCalibrate }: { results: Results; onCa
               Team shape at {fmtSeconds(b.snapshot!.timestamp_seconds)} (visible players only):{" "}
               {Object.entries(shape).map(([k, v]) => (
                 <span key={k} className="mr-3 text-text">
-                  Kit {k.slice(-1).toUpperCase()}: {v.width_m == null ? "n/a" : `${v.width_m} m wide × ${v.depth_m} m deep`}
+                  {kitNames(squads)[k as KitKey] ?? k}: {v.width_m == null ? "n/a" : `${v.width_m} m wide × ${v.depth_m} m deep`}
                 </span>
               ))}
             </p>

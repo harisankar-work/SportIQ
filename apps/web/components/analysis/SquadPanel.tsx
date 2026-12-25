@@ -82,10 +82,10 @@ export function SquadPanel({ squads, onChange, kitsResolved, palette, readNumber
           <InfoTip text="You name the teams and list each squad's shirt numbers. SportIQ never guesses names: a name appears only when the kit groups were resolved, a shirt number was read for that kit, and your list has that number. Squad lists are saved only in this browser." />
         }
       >
-        Squad lists
+        Team names and squad lists
       </SectionTitle>
       <p className="mb-4 text-sm text-muted">
-        Name the two kit groups and paste each squad, one player per line (e.g. <span className="font-mono text-text">9 Karim Benzema</span>).
+        Type the club or country behind each kit, and the page uses it for runs, insights and markers. To see player names too, paste each squad, one player per line (e.g. <span className="font-mono text-text">9 Karim Benzema</span>).
         A squad list is for one match: highlight compilations mix matches, so names there can be wrong.
       </p>
       {!kitsResolved && (
