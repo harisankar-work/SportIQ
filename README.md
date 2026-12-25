@@ -2,12 +2,11 @@
 
 **See the game behind the highlights.** SportIQ turns football footage into player detections, shot-local movement tracks, activity maps and a shot timeline. It also gives an honest report of how much of the footage could actually be measured.
 
-- **YouTube links are for manual tagging only.** SportIQ plays them in YouTube's official embedded player and lets you tag goals, shots, cards and key moments as you watch. It never downloads, scrapes, captures or automatically analyses them ([why](docs/PRIVACY_AND_RIGHTS.md)).
-- **Computer-vision analysis runs on video files you upload**, provided you have the right to process them.
-- **Open source (MIT), CPU-only:** every CV step runs on OpenCV, with no GPU and no proprietary model weights required.
+- **Works on video files you upload**, provided you have the right to process them ([privacy and rights](docs/PRIVACY_AND_RIGHTS.md)).
+- **Open source (MIT), CPU-only:** the analysis runs on OpenCV, NumPy and SciPy, with no GPU and no proprietary model weights required.
 - **Not live:** a clip is analysed first and watched afterwards. On a 14-core laptop a 2-minute clip took about 8 minutes.
 
-**Contents:** [Try it yourself](#try-it-yourself) · [Make the tracking video](#make-the-tracking-video) · [How well it works](#how-well-it-works) · [What it does](#what-it-does) · [Codespaces](#run-it-in-github-codespaces-free-nothing-runs-on-your-computer) · [Tests](#tests-and-evaluation) · [API](#api-v1)
+**Contents:** [Try it yourself](#try-it-yourself) · [Make the tracking video](#make-the-tracking-video) · [How well it works](#how-well-it-works) · [Machine learning used](#machine-learning-and-methods-used) · [What it does](#what-it-does) · [Codespaces](#run-it-in-github-codespaces-free-nothing-runs-on-your-computer) · [Tests](#tests-and-evaluation) · [API](#api-v1)
 
 ## Try it yourself
 
@@ -95,6 +94,38 @@ Tested on short clips from three matches it was not developed on, marked by hand
 
 It loses people in crowded penalty areas, behind other players and in close-ups, and officials whose shirts are close to a kit can join that team. Details: [docs/EVALUATION.md](docs/EVALUATION.md).
 
+## Machine learning and methods used
+
+SportIQ uses one neural network, to find people. Everything after that is classical machine learning, geometry and written rules. It does not use a language model, and the project hasn't trained a neural network of its own.
+
+### Machine learning
+
+| Method | What it does here | Learned from | Code |
+|---|---|---|---|
+| **YOLOX-S** (neural network, ONNX, run by OpenCV's DNN module) | Finds people. Only its "person" class is used, on the part of the picture with the pitch. Overlapping boxes are removed with non-maximum suppression (IoU 0.5) | Pre-trained on COCO, which is everyday photos and not football. Used as it is, without fine-tuning | [`detection.py`](services/cv/app/pipeline/detection.py) |
+| **K-means clustering** (k = 2, k-means++ start, 8 tries) | Splits people into two kits. Each point is the median shirt colour of one track segment in Lab colour, with grass pixels removed. If two groups aren't clear, it tries k = 3 so officials and goalkeepers can be set aside. If the colours still aren't clearly apart, nobody gets a team | Each clip on its own, with no labels | [`team_clustering.py`](services/cv/app/pipeline/team_clustering.py) |
+| **K-nearest neighbours** (k = 9) on **HOG** features | Reads the digits of shirt numbers. "Not a digit" is a class of its own | About 5,300 small pictures of digits, letters and shapes that SportIQ draws itself at start-up | [`jersey_numbers.py`](services/cv/app/pipeline/jersey_numbers.py) |
+| **HOG + linear SVM** (optional, off by default) | OpenCV's older people detector, for comparison | Comes trained with OpenCV | [`detection.py`](services/cv/app/pipeline/detection.py) |
+
+### Tracking, geometry and statistics
+
+| Method | What it does here | Code |
+|---|---|---|
+| **ByteTrack-style matching** | Links boxes into track segments: confident boxes first, then the weaker ones. Written from the paper, without its code | [`tracking.py`](services/cv/app/pipeline/tracking.py) |
+| **Kalman filter** (constant velocity) | Predicts where each person's box will be in the next picture | [`tracking.py`](services/cv/app/pipeline/tracking.py) |
+| **Hungarian algorithm** on enlarged-box IoU | Picks the best overall pairing of predictions and new boxes | [`tracking.py`](services/cv/app/pipeline/tracking.py) |
+| **Binary segmentation** (change-point detection) | Cuts a track segment where its shirt changes from one kit to the other, which usually means two people were swapped | [`kit_changes.py`](services/cv/app/pipeline/kit_changes.py) |
+| **Lucas-Kanade optical flow**, **RANSAC** and phase correlation | Works out how the camera panned and zoomed, by following corners in the picture with the players masked out | [`camera_motion.py`](services/cv/app/pipeline/camera_motion.py) |
+| **Homography** | Turns picture positions into metres, from the pitch points you mark | [`pitch_calibration.py`](services/cv/app/pipeline/pitch_calibration.py) |
+| **Least-squares line fit** | Gives the average speed over 1.6 seconds. A second, curved fit checks that the positions are smooth enough to trust | [`runs.py`](services/cv/app/pipeline/runs.py) |
+| **Colour histograms** with Bhattacharyya distance | Finds camera cuts. The share of green then tells wide shots from close-ups | [`shot_detection.py`](services/cv/app/pipeline/shot_detection.py) |
+| **Colour masks, morphology and connected components** | Finds the pitch, and finds people when the YOLOX weights aren't installed | [`detection.py`](services/cv/app/pipeline/detection.py) |
+| **Otsu threshold** and a vote over several pictures | Separates a number from the shirt. A number is only shown when at least four readings agree | [`jersey_numbers.py`](services/cv/app/pipeline/jersey_numbers.py) |
+| **Gaussian smoothing** | Turns foot positions into activity maps | [`metrics.py`](services/cv/app/pipeline/metrics.py) |
+| **Written rules** | Choose the busiest moments and what stands out. No model decides these | [`moments.py`](services/cv/app/pipeline/moments.py), [`insights.py`](services/cv/app/pipeline/insights.py) |
+
+There is no face recognition, and no model that recognises a person by how they look. Versions, settings, licences and known weak spots are in the [model card](docs/MODEL_CARD.md).
+
 ## What it does
 
 | Step | How | OpenCV used |
@@ -113,7 +144,7 @@ It loses people in crowded penalty areas, behind other players and in close-ups,
 
 ### Real match analysis (StatsBomb open data)
 
-`/matches` lists the matches StatsBomb publishes for free (World Cups, Euros, La Liga 2004–2021 with Messi's Barcelona, Champions League finals, women's competitions and more). Opening one shows, with no manual input: the score and key moments, team stats (StatsBomb xG, shots, passes, pressures), a shot map sized by xG, the freeze frame of any shot (where every player stood), an xG race chart, both passing networks up to each team's first change, and defensive-action heatmaps. You can paste the YouTube highlights to watch them in YouTube's embedded player next to the charts.
+`/matches` lists the matches StatsBomb publishes for free (World Cups, Euros, La Liga 2004–2021 with Messi's Barcelona, Champions League finals, women's competitions and more). Opening one shows, with no manual input: the score and key moments, team stats (StatsBomb xG, shots, passes, pressures), a shot map sized by xG, the freeze frame of any shot (where every player stood), an xG race chart, both passing networks up to each team's first change, and defensive-action heatmaps.
 
 The browser fetches the data from StatsBomb's GitHub each time; SportIQ never stores, bundles or redistributes it. That follows the [StatsBomb Public Data User Agreement](https://github.com/statsbomb/open-data/blob/master/LICENSE.pdf): analysis and research only, no redistribution, no commercial use. **If you publish screenshots or analysis, credit StatsBomb with their logo** (from statsbomb.com/media-pack). StatsBomb also asks users to register at statsbomb.com/resource-centre. Logic lives in `apps/web/lib/statsbomb.ts`; its tests use hand-made events only.
 
@@ -131,13 +162,9 @@ To compare two analyses, press **Compare** on an analysis page, or **Compare two
 
 On an analysis page, name the two kit groups and paste each squad ("9 Karim Benzema", one per line), or fill both from a StatsBomb match's lineups. A read shirt number then shows that player's name, but only when the kit groups were resolved and your list has the number, and the name is labelled as coming from your list. SportIQ never guesses names or recognises faces. Squad lists are kept only in your browser.
 
-### Manual match tagging (YouTube)
-
-`/tag` takes a YouTube link and opens `/tag/<videoId>`: the video plays in YouTube's IFrame Player API (privacy-enhanced host), and keyboard shortcuts tag the current playback time. G goal, S shot, V save, H big chance, C corner, K free kick, F foul, O offside, Y/R cards, U substitution, M key moment; A/B/N choose the side; digits add a shirt number; Space, ← and → control playback; Ctrl/⌘+Z undoes. Tags can be edited, nudged ±1 s and clicked on a timeline to seek. The page shows a running score and per-side counts and exports CSV or JSON. Tags are saved in the browser's local storage only; the server never receives them. Logic and validation live in `apps/web/lib/tags.ts`.
-
 ### Runs and running speeds
 
-Mark five or more pitch points on a wide shot ("Mark the pitch" on the analysis page) and re-run. The new analysis adds a **Runs** card: a video with the pitch darkened and each tracked person's last steps painted on the grass, and a list of runs with their speed, metres, part of the pitch, distance to the goal, how long they kept running and how close an opponent was at the start. Type the two team names on the page and it uses them everywhere. "What stands out" sums the runs up, for example "5 of 7 from Ecuador were running. None of the 6 from Qatar were", counting only the people whose pace could be measured. It also lists the busiest moments of each kit, such as "at least 5 running at once". They say "at least" because SportIQ misses people, which can only make the real number higher. Mark a moment yourself, such as a shot, and the marker shows the same kind of numbers for the 3 seconds after it. A speed is the average over the fastest 1.6 seconds of a track segment. It is left out when positions are missing or uneven, or when the calibration can't be checked, and it is never a player's top speed in the match. On the one clip tested, a second measurement of the same seven runs came within 2 km/h of the speed shown each time ([docs/EVALUATION.md](docs/EVALUATION.md), spec Amendments 23 to 29).
+Mark five or more pitch points on a wide shot ("Mark the pitch" on the analysis page) and re-run. The new analysis adds a **Runs** card: a video with the pitch darkened and each tracked person's last steps painted on the grass, and a list of runs with their speed, metres, part of the pitch, distance to the goal, how long they kept running and how close an opponent was at the start. Type the two team names on the page and it uses them everywhere. "What stands out" sums the runs up, for example "5 of 7 from Ecuador were running. None of the 6 from Qatar were", counting only the people whose pace could be measured. It also lists the busiest moments of each kit, such as "at least 5 running at once". They say "at least" because SportIQ misses people, which can only make the real number higher. Mark a moment yourself, such as a shot, and the marker shows the same kind of numbers for the 3 seconds after it. A speed is the average over the fastest 1.6 seconds of a track segment. It is left out when positions are missing or uneven, or when the calibration can't be checked, and it is never a player's top speed in the match. On the one clip tested, a second measurement of the same seven runs came within 2 km/h of the speed shown each time ([docs/EVALUATION.md](docs/EVALUATION.md), spec Amendments 23 to 30).
 
 **Deliberately not measured:** possession, passes, distance, top speed in a match, player identity, ratings and xG. Highlights cannot support them. See [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) §7.
 
@@ -196,7 +223,7 @@ services/cv/.venv/bin/python scripts/fetch_demo_clips.py --analyse http://127.0.
 # CV service: unit + integration (upload → job → worker → results, cancel, delete, retry, traversal)
 cd services/cv && .venv/Scripts/python -m pytest -q        # Windows path; use .venv/bin/python on macOS/Linux
 
-# Web: YouTube URL parser and tagging tests, type-check, lint, production build
+# Web: unit tests, type-check, lint, production build
 cd apps/web && npm test && npm run typecheck && npm run lint && npm run build
 
 # End-to-end demo from the command line, and the synthetic evaluation report
@@ -218,13 +245,12 @@ services/cv/.venv/Scripts/python scripts/fetch_demo_clips.py                    
 services/cv/.venv/Scripts/python scripts/fetch_demo_clips.py --analyse http://localhost:8000  # also upload + start analyses
 ```
 
-Every file is checked against the SHA-1 that Commons publishes. The re-encoded videos are not bit-identical to the spot-check copies, so results can differ a little. Built videos are reused on later runs (`--rebuild` forces a rebuild), and `data/demo_clips/CREDITS.md` lists authors and licences (CC BY 3.0, CC BY 4.0, CC BY-SA 3.0). The folder is git-ignored: the clips are never committed. Credit the authors if you publish anything made from them. The script only fetches these listed Commons files; it is not a general downloader and must never be pointed at YouTube.
+Every file is checked against the SHA-1 that Commons publishes. The re-encoded videos are not bit-identical to the spot-check copies, so results can differ a little. Built videos are reused on later runs (`--rebuild` forces a rebuild), and `data/demo_clips/CREDITS.md` lists authors and licences (CC BY 3.0, CC BY 4.0, CC BY-SA 3.0). The folder is git-ignored: the clips are never committed. Credit the authors if you publish anything made from them. The script only fetches these listed Commons files; it is not a general downloader.
 
 ## API (v1)
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/v1/youtube/resolve` | Parse + validate a YouTube URL → official embed URL, optional official metadata. Preview only. |
 | POST | `/api/v1/videos` | Multipart upload (`file`, `confirm_rights=true`) → opaque `video_id` + metadata |
 | GET / DELETE | `/api/v1/videos/{id}` | Metadata / delete original, derived files and results |
 | GET | `/api/v1/videos/{id}/stream` | Original upload (for the overlay player), while retained |
