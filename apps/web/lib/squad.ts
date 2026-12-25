@@ -109,6 +109,12 @@ export function kitLabel(kit: string, squads: Squads | null): string {
   return team ? `${team} (kit ${letter})` : `Kit group ${letter}`;
 }
 
+/** What to call each kit in a sentence: the user's team name, or "Kit A" and "Kit B" until there is one. */
+export function kitNames(squads: Squads | null): Record<KitKey, string> {
+  const [a, b] = [squads?.team_a.team.trim() || "Kit A", squads?.team_b.team.trim() || "Kit B"];
+  return a.toLowerCase() === b.toLowerCase() ? { team_a: `${a} (kit A)`, team_b: `${b} (kit B)` } : { team_a: a, team_b: b };
+}
+
 export type NameLookup =
   | { status: "named"; name: string; team: string }
   | { status: "kits_unresolved" } // the number's team is unknown, so any name would be a guess

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, type Results } from "@/lib/api";
+import { kitLabel, type Squads } from "@/lib/squad";
 
 type Entry = { trackId: string; shotId: string; bbox: [number, number, number, number]; conf: number; team: string | null; number: number | null };
 
@@ -23,12 +24,14 @@ export function teamColor(team: string | null | undefined, palette: Record<strin
  */
 export function AnnotatedPlayer({
   results,
+  squads,
   seek,
   onTime,
   highlight,
   startMuted = false,
 }: {
   results: Results;
+  squads: Squads;
   seek: Seek | null;
   onTime: (t: number) => void;
   highlight: string | null;
@@ -176,7 +179,7 @@ export function AnnotatedPlayer({
         <span className="flex items-center gap-3">
           {teamResolved && palette ? (
             Object.entries(palette).map(([k, c]) => (
-              <span key={k} className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} />Kit group {k.slice(-1).toUpperCase()}</span>
+              <span key={k} className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} />{kitLabel(k, squads)}</span>
             ))
           ) : null}
           <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: UNRESOLVED }} />{teamResolved ? "Unresolved" : "Tracked person"}</span>

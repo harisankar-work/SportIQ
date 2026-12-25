@@ -1478,3 +1478,12 @@ The project owner asked for two more insights. One was built and one was tried a
 - **The marker stays in the browser.** The results now carry the numbers for every analysed picture (`metrics.moments.over_time`, `sportiq-moments 1.2.0`), and the page picks out the seconds after the marker. This changes one thing in Amendment 16: the list now shows numbers next to an event. They describe the seconds after it. They don't say who took part, what caused what, or whether the event happened, and markers are still never sent, counted or drawn into a video.
 - **Left out: opponents a runner ran past.** Amendment 25 already dropped a form of this. It was tried again with stricter limits: the opponent clearly nearer the goal line at the start of the run and clearly farther at the end, by more than two position errors (2.3 m), and within 10 m sideways when level. On the World Cup clip one case was left, and it was a player running off after the penalty, almost 10 m to the side of an opponent who was not challenging. Finding people in a larger picture (Amendment 28) also left one case, a different one. A number that changes with the setting and doesn't mean what it says is not shown.
 - **Unchanged.** Distance covered, top speed in the match, possession, passes, ratings and xG stay out.
+
+## Amendment 30 (25 Dec 2026): team names instead of kit letters
+
+The project owner asked for the country or club to be named, and not a shirt colour or "Kit A".
+
+- **The user types the names, once per analysis.** The fields of Amendment 7 are now used wherever the page talks about a kit: runs, insights, busiest moments, what was seen after a marker, the key under the player and the team shape. "5 of 7 from Ecuador were running. None of the 6 from Qatar were." Until a kit has a name it is still "Kit A" or "Kit B", and the Runs card has a "Name the teams" button.
+- **SportIQ doesn't work out who is playing.** It sorts people by shirt colour, and the user says which colour is which team. The names stay in the browser, as in Amendment 7. The rendered videos are made on the server, so they keep colours and letters.
+- **A name makes a mistake easier to see.** A goalkeeper or referee can be put in the wrong kit group, because their shirt matches neither team, and then counts for that team.
+- The naming panel is now shown even when shirt numbers are not read.

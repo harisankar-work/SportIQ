@@ -120,6 +120,7 @@ export function Dashboard({ results }: { results: Results }) {
   }
 
   const heat = results.artifacts.heatmap_urls.find((h) => h.key === heatKey);
+  const heatLabel = (h: { key: string; label: string }) => (h.key === "team_a" || h.key === "team_b" ? kitLabel(h.key, squads) : h.label);
   const zones = m.screen_space_activity?.zone_shares as Record<string, number> | null;
 
   return (
@@ -144,8 +145,17 @@ export function Dashboard({ results }: { results: Results }) {
       </header>
       {deleteError && <ErrorNote>{deleteError}</ErrorNote>}
 
-      <BroadcastView results={results} onCalibrate={openCalibrator} />
-      <RunsView results={results} onCalibrate={openCalibrator} onSeek={goTo} />
+      <BroadcastView results={results} squads={squads} onCalibrate={openCalibrator} />
+      <RunsView
+        results={results}
+        squads={squads}
+        onCalibrate={openCalibrator}
+        onNameTeams={() => {
+          document.getElementById("teams")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          document.getElementById("team-team_a")?.focus({ preventScroll: true });
+        }}
+        onSeek={goTo}
+      />
       <div id="calibrate" className="scroll-mt-4">
         <PitchCalibrator results={results} open={calibrating} onClose={() => setCalibrating(false)} />
       </div>
@@ -182,7 +192,7 @@ export function Dashboard({ results }: { results: Results }) {
           <SectionTitle aside={<InfoTip text="Boxes and trails are drawn from the saved observations at the analysed frame rate. Trails connect consecutive observations within one shot and break at cuts and gaps over one second." />}>
             Annotated video
           </SectionTitle>
-          <AnnotatedPlayer results={results} seek={seek} onTime={setTime} highlight={highlight} />
+          <AnnotatedPlayer results={results} squads={squads} seek={seek} onTime={setTime} highlight={highlight} />
           <div className="mt-5">
             <MarkerBar
               time={time}
@@ -216,13 +226,13 @@ export function Dashboard({ results }: { results: Results }) {
                   <div role="tablist" aria-label="Heatmap" className="mb-3 flex flex-wrap gap-1">
                     {results.artifacts.heatmap_urls.map((h) => (
                       <button key={h.key} role="tab" aria-selected={h.key === heatKey} onClick={() => setHeatKey(h.key)} className={`rounded-md px-2.5 py-1 text-xs ${h.key === heatKey ? "bg-lime text-ink" : "border border-line text-muted hover:text-text"}`}>
-                        {h.label}
+                        {heatLabel(h)}
                       </button>
                     ))}
                   </div>
                 )}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={apiUrl(heat.url) ?? ""} alt={`Screen-space activity heatmap: ${heat.label}`} className="w-full rounded-lg border border-line" />
+                <img src={apiUrl(heat.url) ?? ""} alt={`Screen-space activity heatmap: ${heatLabel(heat)}`} className="w-full rounded-lg border border-line" />
                 <p className="mt-2 text-xs text-muted">
                   <strong className="text-text">Screen-space activity</strong>: where tracked players stood on screen, normalised by observed time. It is not a pitch map and not complete positioning across the match.
                 </p>
@@ -261,7 +271,7 @@ export function Dashboard({ results }: { results: Results }) {
               </p>
             )}
             <p className="mt-3 text-xs text-muted">
-              {userKits && teamResolved ? "Each track segment joined the picked kit its shirt colour is clearly closest to." : "Groups are colour clusters."} Team names come only from your squad lists below. Referees and goalkeepers usually fall into “unresolved”.
+              {userKits && teamResolved ? "Each track segment joined the picked kit its shirt colour is clearly closest to." : "Groups are colour clusters."} Team names are the ones you type below. Referees and goalkeepers usually fall into “unresolved”.
             </p>
             {team?.status !== "disabled" && (
               <button
@@ -277,7 +287,7 @@ export function Dashboard({ results }: { results: Results }) {
             )}
           </Card>
 
-          <MarkerList results={results} set={markers} onChange={setMarkers} onSeek={(t) => goTo(t)} />
+          <MarkerList results={results} squads={squads} set={markers} onChange={setMarkers} onSeek={(t) => goTo(t)} />
         </div>
       </div>
 
@@ -291,9 +301,9 @@ export function Dashboard({ results }: { results: Results }) {
 
       <ShirtNumbers metric={m.jersey_numbers} tracks={results.tracks} palette={teamResolved ? palette : null} squads={squads} kitsResolved={teamResolved} onSelect={goTo} />
 
-      {m.jersey_numbers?.status !== "disabled" && (
+      <div id="teams" className="scroll-mt-4">
         <SquadPanel squads={squads} onChange={setSquads} kitsResolved={teamResolved} palette={teamResolved ? palette : null} readNumbers={readNumbers} />
-      )}
+      </div>
 
       <Card>
         <SectionTitle aside={<span className="flex items-center gap-2 text-xs text-muted">{stableTracks.length} segments<InfoTip text={segmentsTip} /></span>}>Track segments</SectionTitle>

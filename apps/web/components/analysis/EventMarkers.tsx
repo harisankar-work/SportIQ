@@ -5,6 +5,7 @@ import type { Results } from "@/lib/api";
 import { download } from "@/lib/download";
 import { MAX_MARKERS, MAX_MARKER_NOTE, markersToCSV, momentContext, newMarkerSet, parseMarkers, removeMarker, updateMarker, type Marker, type MarkerSet } from "@/lib/markers";
 import { afterMarker } from "@/lib/runs";
+import { kitNames, type Squads } from "@/lib/squad";
 import { EVENTS, eventInfo, fmtClock, type EventType } from "@/lib/tags";
 import { Card, ErrorNote, SectionTitle } from "../ui";
 
@@ -61,7 +62,7 @@ export function MarkerPins({ markers, duration, onSeek }: { markers: Marker[]; d
 }
 
 /** The user's markers as an editable list, with what the analysis has at each moment. */
-export function MarkerList({ results, set, onChange, onSeek }: { results: Results; set: MarkerSet; onChange: (s: MarkerSet) => void; onSeek: (t: number) => void }) {
+export function MarkerList({ results, squads, set, onChange, onSeek }: { results: Results; squads: Squads; set: MarkerSet; onChange: (s: MarkerSet) => void; onSeek: (t: number) => void }) {
   const [error, setError] = useState<string | null>(null);
   const duration = results.source.duration_seconds;
   const patch = (id: string, p: Partial<Omit<Marker, "id">>) => onChange(updateMarker(set, id, p, duration));
@@ -97,7 +98,7 @@ export function MarkerList({ results, set, onChange, onSeek }: { results: Result
           {set.markers.map((m) => {
             const e = eventInfo(m.type);
             const c = momentContext(results.shots, results.tracks, m.t, results.analysis.sample_fps);
-            const after = afterMarker(results.metrics.moments, results.shots, m.t);
+            const after = afterMarker(results.metrics.moments, results.shots, m.t, kitNames(squads));
             const name = `${e.label} at ${fmtClock(m.t)}`;
             return (
               <li key={m.id} className="rounded-lg border border-line p-2 text-sm">
